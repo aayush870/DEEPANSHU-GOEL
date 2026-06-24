@@ -1,13 +1,15 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  RefreshControl, ActivityIndicator,
+  RefreshControl, ActivityIndicator, Modal,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '@/src/context/AuthContext';
 import { api } from '@/src/utils/api';
 import { Colors } from '@/src/constants/colors';
+import CameraCapture from '@/src/components/CameraCapture';
+import { getCurrentLocation } from '@/src/utils/location';
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
@@ -27,6 +29,7 @@ export default function AttendanceScreen() {
   const [currentMonth, setCurrentMonth] = useState(new Date());
   const [todayMarked, setTodayMarked] = useState(false);
   const [message, setMessage] = useState('');
+  const [showCamera, setShowCamera] = useState(false);
 
   const monthStr = `${currentMonth.getFullYear()}-${String(currentMonth.getMonth() + 1).padStart(2, '0')}`;
 
@@ -45,15 +48,21 @@ export default function AttendanceScreen() {
 
   useEffect(() => { fetchAttendance(); }, [fetchAttendance]);
 
-  const markAttendance = async () => {
+  const handleSelfieCapture = async (base64: string) => {
+    setShowCamera(false);
     setMarking(true);
     setMessage('');
     try {
-      const res = await api.post('/api/mr/attendance', { selfie_base64: '', latitude: 0, longitude: 0 }, token);
+      const location = await getCurrentLocation();
+      const res = await api.post('/api/mr/attendance', {
+        selfie_base64: base64,
+        latitude: location?.latitude || 0,
+        longitude: location?.longitude || 0,
+      }, token);
       const data = await res.json();
       if (res.ok) {
         setTodayMarked(true);
-        setMessage('Attendance marked successfully!');
+        setMessage('Attendance marked successfully with selfie!');
         fetchAttendance();
       } else {
         setMessage(data.detail || 'Failed to mark attendance');
@@ -71,6 +80,17 @@ export default function AttendanceScreen() {
   const presentDates = new Set(records.filter(r => r.status === 'present').map(r => r.date));
   const today = new Date().toISOString().split('T')[0];
   const presentCount = records.filter(r => r.status === 'present').length;
+
+  if (showCamera) {
+    return (
+      <CameraCapture
+        onCapture={handleSelfieCapture}
+        onCancel={() => setShowCamera(false)}
+        facing="front"
+        title="Attendance Selfie"
+      />
+    );
+  }
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
@@ -95,14 +115,23 @@ export default function AttendanceScreen() {
                 <Text style={[styles.statusText, { color: Colors.achieved }]}>Present</Text>
               </View>
             ) : (
-              <TouchableOpacity testID="mark-attendance-btn" style={styles.markBtn} onPress={markAttendance} disabled={marking}>
+              <TouchableOpacity testID="mark-attendance-btn" style={styles.markBtn} onPress={() => setShowCamera(true)} disabled={marking}>
                 {marking ? <ActivityIndicator color={Colors.white} size="small" /> : (
-                  <Text style={styles.markBtnText}>Mark Attendance</Text>
+                  <>
+                    <Ionicons name="camera" size={16} color={Colors.white} />
+                    <Text style={styles.markBtnText}>Take Selfie</Text>
+                  </>
                 )}
               </TouchableOpacity>
             )}
           </View>
-          {message ? <Text style={[styles.message, { color: todayMarked ? Colors.achieved : Colors.failed }]}>{message}</Text> : null}
+          {!todayMarked && (
+            <View style={styles.selfieNote}>
+              <Ionicons name="information-circle-outline" size={16} color={Colors.accent} />
+              <Text style={styles.selfieNoteText}>Capture a live selfie with GPS to mark attendance before 12:00 PM</Text>
+            </View>
+          )}
+          {message ? <Text style={[styles.message, { color: message.includes('success') ? Colors.achieved : Colors.failed }]}>{message}</Text> : null}
         </View>
 
         {/* Summary */}
@@ -169,9 +198,12 @@ const styles = StyleSheet.create({
   statusBadge: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20 },
   statusText: { fontSize: 13, fontWeight: '600' },
   markBtn: {
-    backgroundColor: Colors.primary, paddingHorizontal: 18, paddingVertical: 10, borderRadius: 10,
+    flexDirection: 'row', alignItems: 'center', gap: 6,
+    backgroundColor: Colors.primary, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 10,
   },
   markBtnText: { color: Colors.white, fontWeight: '700', fontSize: 13 },
+  selfieNote: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12, padding: 10, backgroundColor: '#EFF6FF', borderRadius: 8 },
+  selfieNoteText: { fontSize: 12, color: Colors.accent, flex: 1 },
   message: { fontSize: 13, marginTop: 10, textAlign: 'center' },
   summaryRow: { flexDirection: 'row', gap: 10, marginBottom: 14 },
   summaryCard: {

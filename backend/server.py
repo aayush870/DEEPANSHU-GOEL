@@ -173,6 +173,22 @@ class GiftAssignCreate(BaseModel):
     gift_name: str
     quantity: str = ""
 
+class BeatPlanGenerateRequest(BaseModel):
+    mr_id: str
+    start_date: str  # YYYY-MM-DD
+    areas: List[str] = []  # If empty, auto-detect from doctors in MR's territory
+
+class ChemistUpdate(BaseModel):
+    name: Optional[str] = None
+    address: Optional[str] = None
+    area: Optional[str] = None
+    phone: Optional[str] = None
+    linked_doctor_ids: Optional[List[str]] = None
+
+class DoctorChemistLink(BaseModel):
+    doctor_id: str
+    chemist_ids: List[str]
+
 # ─── AUTH HELPERS ────────────────────────────────────────────────────────────
 
 def hash_password(password: str) -> str:
@@ -345,6 +361,41 @@ async def create_chemist(data: ChemistCreate, admin=Depends(require_admin)):
     doc.pop("_id", None)
     return doc
 
+@api_router.put("/admin/chemists/{chemist_id}")
+async def update_chemist(chemist_id: str, data: ChemistUpdate, admin=Depends(require_admin)):
+    update_data = {k: v for k, v in data.dict().items() if v is not None}
+    if not update_data:
+        raise HTTPException(status_code=400, detail="No fields to update")
+    result = await chemists_col.update_one({"id": chemist_id}, {"$set": update_data})
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Chemist not found")
+    return await chemists_col.find_one({"id": chemist_id}, {"_id": 0})
+
+@api_router.delete("/admin/chemists/{chemist_id}")
+async def delete_chemist(chemist_id: str, admin=Depends(require_admin)):
+    result = await chemists_col.delete_one({"id": chemist_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Chemist not found")
+    return {"message": "Chemist deleted"}
+
+# ─── ADMIN: DOCTOR-CHEMIST MAPPING ──────────────────────────────────────────
+
+@api_router.post("/admin/doctor-chemist-link")
+async def link_doctor_chemist(data: DoctorChemistLink, admin=Depends(require_admin)):
+    doctor = await doctors_col.find_one({"id": data.doctor_id})
+    if not doctor:
+        raise HTTPException(status_code=404, detail="Doctor not found")
+    await doctors_col.update_one({"id": data.doctor_id}, {"$set": {"linked_chemist_ids": data.chemist_ids}})
+    for cid in data.chemist_ids:
+        chemist = await chemists_col.find_one({"id": cid})
+        if chemist:
+            existing_links = chemist.get("linked_doctor_ids", [])
+            if data.doctor_id not in existing_links:
+                existing_links.append(data.doctor_id)
+                await chemists_col.update_one({"id": cid}, {"$set": {"linked_doctor_ids": existing_links}})
+    updated = await doctors_col.find_one({"id": data.doctor_id}, {"_id": 0})
+    return updated
+
 # ─── ADMIN: BEAT PLAN ───────────────────────────────────────────────────────
 
 @api_router.get("/admin/beat-plans")
@@ -361,6 +412,74 @@ async def create_beat_plan(data: BeatPlanCreate, admin=Depends(require_admin)):
     await beat_plans_col.insert_one(doc)
     doc.pop("_id", None)
     return doc
+
+@api_router.post("/admin/beat-plans/generate")
+async def generate_beat_plans(data: BeatPlanGenerateRequest, admin=Depends(require_admin)):
+    mr = await users_col.find_one({"id": data.mr_id}, {"_id": 0})
+    if not mr:
+        raise HTTPException(status_code=404, detail="MR not found")
+
+    # Delete existing plans for this MR from start_date onwards
+    start = datetime.strptime(data.start_date, "%Y-%m-%d")
+    end = start + timedelta(days=10)
+    await beat_plans_col.delete_many({
+        "mr_id": data.mr_id,
+        "date": {"$gte": data.start_date, "$lt": end.strftime("%Y-%m-%d")}
+    })
+
+    # Get doctors - filter by areas if specified, else use all
+    doctor_query = {}
+    if data.areas:
+        doctor_query["area"] = {"$in": data.areas}
+    doctors = await doctors_col.find(doctor_query, {"_id": 0}).to_list(1000)
+
+    if not doctors:
+        raise HTTPException(status_code=400, detail="No doctors found for the specified areas")
+
+    # Group doctors by area
+    area_groups = {}
+    for doc in doctors:
+        area = doc.get("area", "General")
+        if area not in area_groups:
+            area_groups[area] = {"doctors": [], "chemist_ids": set()}
+        area_groups[area]["doctors"].append(doc["id"])
+        for cid in doc.get("linked_chemist_ids", []):
+            area_groups[area]["chemist_ids"].add(cid)
+
+    area_list = list(area_groups.items())
+    plans = []
+
+    for day in range(10):
+        date = (start + timedelta(days=day)).strftime("%Y-%m-%d")
+        if area_list:
+            area_idx = day % len(area_list)
+            area_name, area_data = area_list[area_idx]
+            plan = {
+                "id": str(uuid.uuid4()),
+                "mr_id": data.mr_id,
+                "date": date,
+                "cycle_day": day + 1,
+                "area": area_name,
+                "doctor_ids": area_data["doctors"],
+                "chemist_ids": list(area_data["chemist_ids"]),
+                "status": "pending",
+                "created_at": datetime.now(timezone.utc).isoformat(),
+            }
+            plans.append(plan)
+
+    if plans:
+        await beat_plans_col.insert_many(plans)
+        for p in plans:
+            p.pop("_id", None)
+
+    return {"message": f"Generated {len(plans)} beat plans for 10-day cycle", "plans": plans}
+
+@api_router.delete("/admin/beat-plans/{plan_id}")
+async def delete_beat_plan(plan_id: str, admin=Depends(require_admin)):
+    result = await beat_plans_col.delete_one({"id": plan_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Beat plan not found")
+    return {"message": "Beat plan deleted"}
 
 # ─── ADMIN: TARGETS ─────────────────────────────────────────────────────────
 
@@ -586,7 +705,6 @@ async def mr_dashboard(user=Depends(require_mr)):
     pending_gifts = await gift_distributions_col.count_documents({"mr_id": user["id"], "status": "pending"})
 
     now = datetime.now(timezone.utc)
-    month_str = f"{now.year}-{now.month:02d}"
     target = await targets_col.find_one({"mr_id": user["id"], "month": now.month, "year": now.year}, {"_id": 0})
 
     return {

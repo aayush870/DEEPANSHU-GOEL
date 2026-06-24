@@ -24,6 +24,12 @@ export default function SettingsScreen() {
   const [savingTarget, setSavingTarget] = useState(false);
   const [targetMsg, setTargetMsg] = useState('');
 
+  // Beat plan generation
+  const [beatMrId, setBeatMrId] = useState('');
+  const [beatStartDate, setBeatStartDate] = useState(new Date().toISOString().split('T')[0]);
+  const [generatingBeat, setGeneratingBeat] = useState(false);
+  const [beatMsg, setBeatMsg] = useState('');
+
   const fetchConfig = useCallback(async () => {
     try {
       const res = await api.get('/api/admin/config', token);
@@ -168,6 +174,55 @@ export default function SettingsScreen() {
             )}
           </TouchableOpacity>
           {targetMsg ? <Text style={[styles.msg, { color: targetMsg.includes('saved') ? Colors.achieved : Colors.failed }]}>{targetMsg}</Text> : null}
+        </View>
+
+        {/* Beat Plan Generation */}
+        <View style={styles.card}>
+          <View style={styles.cardHeader}>
+            <Ionicons name="calendar-outline" size={22} color={Colors.primary} />
+            <Text style={styles.sectionTitle}>Generate 10-Day Beat Plan</Text>
+          </View>
+          <Text style={styles.infoText}>Auto-generate a 10-day cycle beat plan for an MR. Doctors are distributed across days by area.</Text>
+          <View style={styles.formGroup}>
+            <Text style={styles.label}>Select MR</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.mrScroll}>
+              {employees.map(emp => (
+                <TouchableOpacity
+                  key={emp.id}
+                  testID={`beat-mr-${emp.id}`}
+                  style={[styles.mrChip, beatMrId === emp.id && styles.mrChipActive]}
+                  onPress={() => setBeatMrId(emp.id)}
+                >
+                  <Text style={[styles.mrChipText, beatMrId === emp.id && styles.mrChipTextActive]}>
+                    {emp.name}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          </View>
+          <View style={styles.formGroup}>
+            <Text style={styles.label}>Start Date (YYYY-MM-DD)</Text>
+            <TextInput testID="beat-start-date-input" style={styles.formInput} value={beatStartDate} onChangeText={setBeatStartDate} placeholder="2026-06-24" placeholderTextColor={Colors.textMuted} />
+          </View>
+          <TouchableOpacity testID="generate-beat-plan-btn" style={[styles.saveBtn, { backgroundColor: Colors.accent }]} onPress={async () => {
+            if (!beatMrId) { setBeatMsg('Select an MR first'); return; }
+            setGeneratingBeat(true); setBeatMsg('');
+            try {
+              const res = await api.post('/api/admin/beat-plans/generate', { mr_id: beatMrId, start_date: beatStartDate }, token);
+              const data = await res.json();
+              if (res.ok) {
+                setBeatMsg(`Generated ${data.plans?.length || 0} beat plans!`);
+              } else {
+                setBeatMsg(data.detail || 'Failed');
+              }
+            } catch (e: any) { setBeatMsg(e.message); }
+            setGeneratingBeat(false);
+          }} disabled={generatingBeat}>
+            {generatingBeat ? <ActivityIndicator color={Colors.white} size="small" /> : (
+              <Text style={styles.saveBtnText}>Generate Beat Plans</Text>
+            )}
+          </TouchableOpacity>
+          {beatMsg ? <Text style={[styles.msg, { color: beatMsg.includes('Generated') ? Colors.achieved : Colors.failed }]}>{beatMsg}</Text> : null}
         </View>
 
         {/* Logout */}

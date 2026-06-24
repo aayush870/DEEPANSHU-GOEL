@@ -49,10 +49,18 @@ export default function MRLayout() {
         }}
       />
       <Tabs.Screen
+        name="gifts"
+        options={{
+          title: 'Gifts',
+          tabBarIcon: ({ color, size }) => <Ionicons name="gift-outline" size={size} color={color} />,
+        }}
+      />
+      <Tabs.Screen
         name="salary"
         options={{
           title: 'Salary',
           tabBarIcon: ({ color, size }) => <Ionicons name="wallet-outline" size={size} color={color} />,
+          href: null,
         }}
       />
     </Tabs>
