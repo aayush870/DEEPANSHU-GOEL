@@ -1,15 +1,17 @@
-from fastapi import FastAPI, APIRouter
+from fastapi import FastAPI, APIRouter, Depends, HTTPException, status, Body, Query
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
+from passlib.context import CryptContext
+import jwt
 import os
 import logging
+import uuid
 from pathlib import Path
 from pydantic import BaseModel, Field
-from typing import List
-import uuid
-from datetime import datetime
-
+from typing import List, Optional
+from datetime import datetime, timezone, timedelta
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
@@ -19,40 +21,815 @@ mongo_url = os.environ['MONGO_URL']
 client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ['DB_NAME']]
 
-# Create the main app without a prefix
-app = FastAPI()
+# JWT Config
+JWT_SECRET = os.environ['JWT_SECRET']
+JWT_ALGORITHM = os.environ['JWT_ALGORITHM']
+JWT_EXP_MINUTES = int(os.environ['JWT_EXP_MINUTES'])
 
-# Create a router with the /api prefix
+# Password hashing
+pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+bearer_scheme = HTTPBearer()
+
+# Collections
+users_col = db["users"]
+attendance_col = db["attendance"]
+doctors_col = db["doctors"]
+chemists_col = db["chemists"]
+beat_plans_col = db["beat_plans"]
+visits_col = db["visits"]
+fuel_expenses_col = db["fuel_expenses"]
+gift_distributions_col = db["gift_distributions"]
+targets_col = db["targets"]
+salary_configs_col = db["salary_configs"]
+app_config_col = db["app_config"]
+
+app = FastAPI(title="MedRep Reporting API")
 api_router = APIRouter(prefix="/api")
 
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+logger = logging.getLogger(__name__)
 
-# Define Models
-class StatusCheck(BaseModel):
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    client_name: str
-    timestamp: datetime = Field(default_factory=datetime.utcnow)
+# ─── MODELS ──────────────────────────────────────────────────────────────────
 
-class StatusCheckCreate(BaseModel):
-    client_name: str
+class UserCreate(BaseModel):
+    email: str
+    password: str
+    name: str
+    employee_id: str = ""
+    mobile: str = ""
+    designation: str = "Medical Representative"
+    territory: str = ""
+    joining_date: str = ""
 
-# Add your routes to the router instead of directly to app
-@api_router.get("/")
-async def root():
-    return {"message": "Hello World"}
+class UserUpdate(BaseModel):
+    name: Optional[str] = None
+    mobile: Optional[str] = None
+    designation: Optional[str] = None
+    territory: Optional[str] = None
+    is_active: Optional[bool] = None
+    employee_id: Optional[str] = None
 
-@api_router.post("/status", response_model=StatusCheck)
-async def create_status_check(input: StatusCheckCreate):
-    status_dict = input.dict()
-    status_obj = StatusCheck(**status_dict)
-    _ = await db.status_checks.insert_one(status_obj.dict())
-    return status_obj
+class LoginRequest(BaseModel):
+    email: str
+    password: str
 
-@api_router.get("/status", response_model=List[StatusCheck])
-async def get_status_checks():
-    status_checks = await db.status_checks.find().to_list(1000)
-    return [StatusCheck(**status_check) for status_check in status_checks]
+class DoctorCreate(BaseModel):
+    name: str
+    address: str = ""
+    area: str = ""
+    classification: str = "nurture"
+    phone: str = ""
+    specialization: str = ""
+    linked_chemist_ids: List[str] = []
 
-# Include the router in the main app
+class DoctorUpdate(BaseModel):
+    name: Optional[str] = None
+    address: Optional[str] = None
+    area: Optional[str] = None
+    classification: Optional[str] = None
+    phone: Optional[str] = None
+    specialization: Optional[str] = None
+    linked_chemist_ids: Optional[List[str]] = None
+
+class ChemistCreate(BaseModel):
+    name: str
+    address: str = ""
+    area: str = ""
+    phone: str = ""
+    linked_doctor_ids: List[str] = []
+
+class AttendanceCreate(BaseModel):
+    selfie_base64: str = ""
+    latitude: float = 0.0
+    longitude: float = 0.0
+
+class FuelExpenseCreate(BaseModel):
+    reading: float
+    photo_base64: str = ""
+    reading_type: str  # "start" or "end"
+
+class GiftDistributionCreate(BaseModel):
+    doctor_id: str
+    gift_name: str
+    quantity: str = ""
+    photo_proof_base64: str = ""
+
+class VisitCreate(BaseModel):
+    doctor_id: str
+    beat_plan_id: str = ""
+    selfie_base64: str = ""
+    latitude: float = 0.0
+    longitude: float = 0.0
+    notes: str = ""
+
+class TargetCreate(BaseModel):
+    mr_id: str
+    territory: str = ""
+    month: int
+    year: int
+    target_value: float
+
+class TargetUpdate(BaseModel):
+    target_value: Optional[float] = None
+    achieved_value: Optional[float] = None
+
+class BeatPlanCreate(BaseModel):
+    mr_id: str
+    date: str
+    cycle_day: int = 1
+    area: str = ""
+    doctor_ids: List[str] = []
+    chemist_ids: List[str] = []
+
+class SalaryConfigCreate(BaseModel):
+    user_id: str
+    month: int
+    year: int
+    basic_salary: float = 0.0
+    allowances: float = 0.0
+    incentives: float = 0.0
+    cng_fuel_charges: float = 0.0
+    other_payments: float = 0.0
+    deductions: float = 0.0
+    advance_payments: float = 0.0
+    penalties: float = 0.0
+
+class SalaryConfigUpdate(BaseModel):
+    basic_salary: Optional[float] = None
+    allowances: Optional[float] = None
+    incentives: Optional[float] = None
+    cng_fuel_charges: Optional[float] = None
+    other_payments: Optional[float] = None
+    deductions: Optional[float] = None
+    advance_payments: Optional[float] = None
+    penalties: Optional[float] = None
+
+class ConfigUpdate(BaseModel):
+    fuel_rate_per_km: Optional[float] = None
+
+class GiftAssignCreate(BaseModel):
+    mr_id: str
+    doctor_id: str
+    gift_name: str
+    quantity: str = ""
+
+# ─── AUTH HELPERS ────────────────────────────────────────────────────────────
+
+def hash_password(password: str) -> str:
+    return pwd_context.hash(password)
+
+def verify_password(plain: str, hashed: str) -> bool:
+    return pwd_context.verify(plain, hashed)
+
+def create_token(user_id: str, email: str, role: str, name: str) -> str:
+    expire = datetime.now(timezone.utc) + timedelta(minutes=JWT_EXP_MINUTES)
+    payload = {"sub": user_id, "email": email, "role": role, "name": name, "exp": expire, "iat": datetime.now(timezone.utc)}
+    return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
+
+def decode_token(token: str) -> dict:
+    try:
+        return jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=401, detail="Token expired")
+    except jwt.InvalidTokenError:
+        raise HTTPException(status_code=401, detail="Invalid token")
+
+# ─── DEPENDENCIES ────────────────────────────────────────────────────────────
+
+async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme)):
+    payload = decode_token(credentials.credentials)
+    user = await users_col.find_one({"id": payload["sub"]}, {"_id": 0})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    if not user.get("is_active", True):
+        raise HTTPException(status_code=403, detail="User is inactive")
+    return user
+
+async def require_admin(user=Depends(get_current_user)):
+    if user["role"] != "admin":
+        raise HTTPException(status_code=403, detail="Admin privileges required")
+    return user
+
+async def require_mr(user=Depends(get_current_user)):
+    if user["role"] != "mr":
+        raise HTTPException(status_code=403, detail="MR privileges required")
+    return user
+
+# ─── AUTH ENDPOINTS ──────────────────────────────────────────────────────────
+
+@api_router.post("/auth/login")
+async def login(data: LoginRequest):
+    user = await users_col.find_one({"email": data.email}, {"_id": 0})
+    if not user:
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+    if not verify_password(data.password, user["hashed_password"]):
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+    if not user.get("is_active", True):
+        raise HTTPException(status_code=403, detail="Account is inactive")
+    token = create_token(user["id"], user["email"], user["role"], user["name"])
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "user": {
+            "id": user["id"], "email": user["email"], "role": user["role"],
+            "name": user["name"], "employee_id": user.get("employee_id", ""),
+            "territory": user.get("territory", ""), "designation": user.get("designation", ""),
+        }
+    }
+
+@api_router.get("/auth/me")
+async def get_me(user=Depends(get_current_user)):
+    return {
+        "id": user["id"], "email": user["email"], "role": user["role"],
+        "name": user["name"], "employee_id": user.get("employee_id", ""),
+        "territory": user.get("territory", ""), "designation": user.get("designation", ""),
+        "mobile": user.get("mobile", ""), "joining_date": user.get("joining_date", ""),
+    }
+
+# ─── ADMIN: EMPLOYEE MANAGEMENT ─────────────────────────────────────────────
+
+@api_router.get("/admin/employees")
+async def list_employees(admin=Depends(require_admin)):
+    employees = await users_col.find({"role": "mr"}, {"_id": 0, "hashed_password": 0}).to_list(1000)
+    return employees
+
+@api_router.post("/admin/employees")
+async def create_employee(data: UserCreate, admin=Depends(require_admin)):
+    existing = await users_col.find_one({"email": data.email})
+    if existing:
+        raise HTTPException(status_code=400, detail="Email already exists")
+    user_doc = {
+        "id": str(uuid.uuid4()),
+        "email": data.email,
+        "hashed_password": hash_password(data.password),
+        "role": "mr",
+        "name": data.name,
+        "employee_id": data.employee_id or f"MR-{str(uuid.uuid4())[:6].upper()}",
+        "mobile": data.mobile,
+        "designation": data.designation,
+        "territory": data.territory,
+        "joining_date": data.joining_date or datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+        "is_active": True,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await users_col.insert_one(user_doc)
+    del user_doc["hashed_password"]
+    user_doc.pop("_id", None)
+    return user_doc
+
+@api_router.put("/admin/employees/{employee_id}")
+async def update_employee(employee_id: str, data: UserUpdate, admin=Depends(require_admin)):
+    update_data = {k: v for k, v in data.dict().items() if v is not None}
+    if not update_data:
+        raise HTTPException(status_code=400, detail="No fields to update")
+    result = await users_col.update_one({"id": employee_id, "role": "mr"}, {"$set": update_data})
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    updated = await users_col.find_one({"id": employee_id}, {"_id": 0, "hashed_password": 0})
+    return updated
+
+@api_router.delete("/admin/employees/{employee_id}")
+async def delete_employee(employee_id: str, admin=Depends(require_admin)):
+    result = await users_col.delete_one({"id": employee_id, "role": "mr"})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    return {"message": "Employee deleted"}
+
+# ─── ADMIN: DOCTOR MANAGEMENT ───────────────────────────────────────────────
+
+@api_router.get("/admin/doctors")
+async def list_doctors(admin=Depends(require_admin)):
+    docs = await doctors_col.find({}, {"_id": 0}).to_list(1000)
+    return docs
+
+@api_router.post("/admin/doctors")
+async def create_doctor(data: DoctorCreate, admin=Depends(require_admin)):
+    doc = {
+        "id": str(uuid.uuid4()),
+        **data.dict(),
+        "visit_count": 0,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await doctors_col.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+@api_router.put("/admin/doctors/{doctor_id}")
+async def update_doctor(doctor_id: str, data: DoctorUpdate, admin=Depends(require_admin)):
+    update_data = {k: v for k, v in data.dict().items() if v is not None}
+    if not update_data:
+        raise HTTPException(status_code=400, detail="No fields to update")
+    result = await doctors_col.update_one({"id": doctor_id}, {"$set": update_data})
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Doctor not found")
+    updated = await doctors_col.find_one({"id": doctor_id}, {"_id": 0})
+    return updated
+
+@api_router.delete("/admin/doctors/{doctor_id}")
+async def delete_doctor(doctor_id: str, admin=Depends(require_admin)):
+    result = await doctors_col.delete_one({"id": doctor_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Doctor not found")
+    return {"message": "Doctor deleted"}
+
+# ─── ADMIN: CHEMIST MANAGEMENT ──────────────────────────────────────────────
+
+@api_router.get("/admin/chemists")
+async def list_chemists(admin=Depends(require_admin)):
+    return await chemists_col.find({}, {"_id": 0}).to_list(1000)
+
+@api_router.post("/admin/chemists")
+async def create_chemist(data: ChemistCreate, admin=Depends(require_admin)):
+    doc = {"id": str(uuid.uuid4()), **data.dict(), "created_at": datetime.now(timezone.utc).isoformat()}
+    await chemists_col.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+# ─── ADMIN: BEAT PLAN ───────────────────────────────────────────────────────
+
+@api_router.get("/admin/beat-plans")
+async def list_beat_plans(admin=Depends(require_admin)):
+    return await beat_plans_col.find({}, {"_id": 0}).to_list(1000)
+
+@api_router.post("/admin/beat-plans")
+async def create_beat_plan(data: BeatPlanCreate, admin=Depends(require_admin)):
+    doc = {
+        "id": str(uuid.uuid4()), **data.dict(),
+        "status": "pending",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await beat_plans_col.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+# ─── ADMIN: TARGETS ─────────────────────────────────────────────────────────
+
+@api_router.get("/admin/targets")
+async def list_targets(admin=Depends(require_admin)):
+    return await targets_col.find({}, {"_id": 0}).to_list(1000)
+
+@api_router.post("/admin/targets")
+async def create_target(data: TargetCreate, admin=Depends(require_admin)):
+    existing = await targets_col.find_one({
+        "mr_id": data.mr_id, "month": data.month, "year": data.year
+    })
+    if existing:
+        await targets_col.update_one(
+            {"mr_id": data.mr_id, "month": data.month, "year": data.year},
+            {"$set": {"target_value": data.target_value, "territory": data.territory}}
+        )
+        updated = await targets_col.find_one(
+            {"mr_id": data.mr_id, "month": data.month, "year": data.year}, {"_id": 0}
+        )
+        return updated
+    doc = {
+        "id": str(uuid.uuid4()), **data.dict(),
+        "achieved_value": 0.0,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await targets_col.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+@api_router.put("/admin/targets/{target_id}")
+async def update_target(target_id: str, data: TargetUpdate, admin=Depends(require_admin)):
+    update_data = {k: v for k, v in data.dict().items() if v is not None}
+    result = await targets_col.update_one({"id": target_id}, {"$set": update_data})
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Target not found")
+    return await targets_col.find_one({"id": target_id}, {"_id": 0})
+
+# ─── ADMIN: CONFIG ──────────────────────────────────────────────────────────
+
+@api_router.get("/admin/config")
+async def get_config(admin=Depends(require_admin)):
+    config = await app_config_col.find_one({"key": "system"}, {"_id": 0})
+    if not config:
+        config = {"key": "system", "fuel_rate_per_km": float(os.environ.get("FUEL_RATE_PER_KM", "1.0")), "bike_name": "Bajaj Freedom 125 CNG"}
+        await app_config_col.insert_one(config)
+        config.pop("_id", None)
+    return config
+
+@api_router.put("/admin/config")
+async def update_config(data: ConfigUpdate, admin=Depends(require_admin)):
+    update_data = {k: v for k, v in data.dict().items() if v is not None}
+    await app_config_col.update_one({"key": "system"}, {"$set": update_data}, upsert=True)
+    config = await app_config_col.find_one({"key": "system"}, {"_id": 0})
+    return config
+
+# ─── ADMIN: GIFT DISTRIBUTIONS ──────────────────────────────────────────────
+
+@api_router.get("/admin/gift-distributions")
+async def admin_list_gifts(admin=Depends(require_admin)):
+    gifts = await gift_distributions_col.find({}, {"_id": 0}).to_list(1000)
+    for g in gifts:
+        mr = await users_col.find_one({"id": g.get("mr_id")}, {"_id": 0, "name": 1})
+        g["mr_name"] = mr["name"] if mr else "Unknown"
+        doctor = await doctors_col.find_one({"id": g.get("doctor_id")}, {"_id": 0, "name": 1})
+        g["doctor_name"] = doctor["name"] if doctor else "Unknown"
+    return gifts
+
+@api_router.put("/admin/gift-distributions/{gift_id}/status")
+async def update_gift_status(gift_id: str, status_val: str = Query(..., alias="status"), admin_notes: str = Query(""), admin=Depends(require_admin)):
+    if status_val not in ["approved", "rejected"]:
+        raise HTTPException(status_code=400, detail="Status must be approved or rejected")
+    result = await gift_distributions_col.update_one(
+        {"id": gift_id},
+        {"$set": {"status": status_val, "admin_notes": admin_notes, "reviewed_at": datetime.now(timezone.utc).isoformat()}}
+    )
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Gift distribution not found")
+    return await gift_distributions_col.find_one({"id": gift_id}, {"_id": 0})
+
+@api_router.post("/admin/gift-assignments")
+async def assign_gift(data: GiftAssignCreate, admin=Depends(require_admin)):
+    doc = {
+        "id": str(uuid.uuid4()),
+        "mr_id": data.mr_id,
+        "doctor_id": data.doctor_id,
+        "gift_name": data.gift_name,
+        "quantity": data.quantity,
+        "photo_proof_base64": "",
+        "status": "pending",
+        "admin_notes": "",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await gift_distributions_col.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+# ─── ADMIN: ATTENDANCE ──────────────────────────────────────────────────────
+
+@api_router.get("/admin/attendance")
+async def admin_list_attendance(date: str = Query(None), admin=Depends(require_admin)):
+    query = {}
+    if date:
+        query["date"] = date
+    records = await attendance_col.find(query, {"_id": 0}).to_list(1000)
+    for r in records:
+        user = await users_col.find_one({"id": r.get("user_id")}, {"_id": 0, "name": 1, "employee_id": 1})
+        r["employee_name"] = user["name"] if user else "Unknown"
+        r["employee_code"] = user.get("employee_id", "") if user else ""
+    return records
+
+# ─── ADMIN: SALARY ──────────────────────────────────────────────────────────
+
+@api_router.get("/admin/salary-configs")
+async def list_salary_configs(admin=Depends(require_admin)):
+    configs = await salary_configs_col.find({}, {"_id": 0}).to_list(1000)
+    for c in configs:
+        user = await users_col.find_one({"id": c.get("user_id")}, {"_id": 0, "name": 1})
+        c["employee_name"] = user["name"] if user else "Unknown"
+        final = (c.get("basic_salary", 0) + c.get("allowances", 0) + c.get("incentives", 0) +
+                 c.get("cng_fuel_charges", 0) + c.get("other_payments", 0) -
+                 c.get("deductions", 0) - c.get("advance_payments", 0) - c.get("penalties", 0))
+        c["final_salary"] = final
+    return configs
+
+@api_router.post("/admin/salary-configs")
+async def create_salary_config(data: SalaryConfigCreate, admin=Depends(require_admin)):
+    final = (data.basic_salary + data.allowances + data.incentives +
+             data.cng_fuel_charges + data.other_payments -
+             data.deductions - data.advance_payments - data.penalties)
+    doc = {
+        "id": str(uuid.uuid4()), **data.dict(),
+        "final_salary": final,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await salary_configs_col.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+@api_router.put("/admin/salary-configs/{config_id}")
+async def update_salary_config(config_id: str, data: SalaryConfigUpdate, admin=Depends(require_admin)):
+    update_data = {k: v for k, v in data.dict().items() if v is not None}
+    if not update_data:
+        raise HTTPException(status_code=400, detail="No fields to update")
+    result = await salary_configs_col.update_one({"id": config_id}, {"$set": update_data})
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Salary config not found")
+    config = await salary_configs_col.find_one({"id": config_id}, {"_id": 0})
+    final = (config.get("basic_salary", 0) + config.get("allowances", 0) + config.get("incentives", 0) +
+             config.get("cng_fuel_charges", 0) + config.get("other_payments", 0) -
+             config.get("deductions", 0) - config.get("advance_payments", 0) - config.get("penalties", 0))
+    await salary_configs_col.update_one({"id": config_id}, {"$set": {"final_salary": final}})
+    config["final_salary"] = final
+    return config
+
+# ─── ADMIN: DASHBOARD ───────────────────────────────────────────────────────
+
+@api_router.get("/admin/dashboard")
+async def admin_dashboard(admin=Depends(require_admin)):
+    total_employees = await users_col.count_documents({"role": "mr"})
+    active_employees = await users_col.count_documents({"role": "mr", "is_active": True})
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    present_today = await attendance_col.count_documents({"date": today, "status": "present"})
+    total_doctors = await doctors_col.count_documents({})
+    pending_gifts = await gift_distributions_col.count_documents({"status": "pending"})
+    total_visits_today = await visits_col.count_documents({"date": today})
+
+    now = datetime.now(timezone.utc)
+    monthly_attendance = []
+    for i in range(6):
+        m = now.month - i
+        y = now.year
+        if m <= 0:
+            m += 12
+            y -= 1
+        month_str = f"{y}-{m:02d}"
+        present = await attendance_col.count_documents({"date": {"$regex": f"^{month_str}"},"status": "present"})
+        monthly_attendance.append({"month": month_str, "present": present})
+
+    return {
+        "total_employees": total_employees,
+        "active_employees": active_employees,
+        "present_today": present_today,
+        "absent_today": active_employees - present_today,
+        "total_doctors": total_doctors,
+        "pending_gift_approvals": pending_gifts,
+        "total_visits_today": total_visits_today,
+        "monthly_attendance": list(reversed(monthly_attendance)),
+    }
+
+# ─── ADMIN: REPORTS ─────────────────────────────────────────────────────────
+
+@api_router.get("/admin/reports/visits")
+async def admin_visit_reports(admin=Depends(require_admin)):
+    employees = await users_col.find({"role": "mr"}, {"_id": 0, "id": 1, "name": 1}).to_list(1000)
+    result = []
+    for emp in employees:
+        total = await visits_col.count_documents({"mr_id": emp["id"]})
+        verified = await visits_col.count_documents({"mr_id": emp["id"], "verification_status": "verified"})
+        result.append({"mr_id": emp["id"], "name": emp["name"], "total_visits": total, "verified_visits": verified})
+    return result
+
+@api_router.get("/admin/reports/targets")
+async def admin_target_reports(admin=Depends(require_admin)):
+    targets = await targets_col.find({}, {"_id": 0}).to_list(1000)
+    for t in targets:
+        mr = await users_col.find_one({"id": t.get("mr_id")}, {"_id": 0, "name": 1})
+        t["mr_name"] = mr["name"] if mr else "Unknown"
+        pct = (t.get("achieved_value", 0) / t["target_value"] * 100) if t.get("target_value", 0) > 0 else 0
+        t["percentage"] = round(pct, 1)
+        t["status"] = "achieved" if pct >= 100 else ("progress" if pct >= 60 else "failed")
+    return targets
+
+# ─── MR: DASHBOARD ──────────────────────────────────────────────────────────
+
+@api_router.get("/mr/dashboard")
+async def mr_dashboard(user=Depends(require_mr)):
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    attendance_today = await attendance_col.find_one({"user_id": user["id"], "date": today}, {"_id": 0})
+    visits_today = await visits_col.count_documents({"mr_id": user["id"], "date": today})
+    beat_plan_today = await beat_plans_col.find_one({"mr_id": user["id"], "date": today}, {"_id": 0})
+    fuel_today = await fuel_expenses_col.find_one({"mr_id": user["id"], "date": today}, {"_id": 0})
+    pending_gifts = await gift_distributions_col.count_documents({"mr_id": user["id"], "status": "pending"})
+
+    now = datetime.now(timezone.utc)
+    month_str = f"{now.year}-{now.month:02d}"
+    target = await targets_col.find_one({"mr_id": user["id"], "month": now.month, "year": now.year}, {"_id": 0})
+
+    return {
+        "user_name": user["name"],
+        "today": today,
+        "attendance_marked": attendance_today is not None,
+        "attendance_status": attendance_today.get("status") if attendance_today else "not_marked",
+        "visits_today": visits_today,
+        "beat_plan_today": beat_plan_today,
+        "fuel_today": fuel_today,
+        "pending_gifts": pending_gifts,
+        "current_target": target,
+    }
+
+# ─── MR: ATTENDANCE ─────────────────────────────────────────────────────────
+
+@api_router.post("/mr/attendance")
+async def mark_attendance(data: AttendanceCreate, user=Depends(require_mr)):
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    existing = await attendance_col.find_one({"user_id": user["id"], "date": today})
+    if existing:
+        raise HTTPException(status_code=400, detail="Attendance already marked for today")
+
+    now = datetime.now(timezone.utc)
+    hour = now.hour
+    if hour >= 12:
+        raise HTTPException(status_code=400, detail="Attendance can only be marked before 12:00 PM")
+
+    doc = {
+        "id": str(uuid.uuid4()),
+        "user_id": user["id"],
+        "date": today,
+        "selfie_base64": data.selfie_base64,
+        "latitude": data.latitude,
+        "longitude": data.longitude,
+        "marked_at": now.isoformat(),
+        "status": "present",
+    }
+    await attendance_col.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+@api_router.get("/mr/attendance")
+async def get_mr_attendance(month: str = Query(None), user=Depends(require_mr)):
+    query = {"user_id": user["id"]}
+    if month:
+        query["date"] = {"$regex": f"^{month}"}
+    records = await attendance_col.find(query, {"_id": 0}).to_list(1000)
+    return records
+
+# ─── MR: BEAT PLAN ──────────────────────────────────────────────────────────
+
+@api_router.get("/mr/beat-plan")
+async def get_mr_beat_plan(date: str = Query(None), user=Depends(require_mr)):
+    if not date:
+        date = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    plans = await beat_plans_col.find({"mr_id": user["id"], "date": date}, {"_id": 0}).to_list(100)
+    for p in plans:
+        doctor_details = []
+        for did in p.get("doctor_ids", []):
+            doc = await doctors_col.find_one({"id": did}, {"_id": 0})
+            if doc:
+                doctor_details.append(doc)
+        p["doctors"] = doctor_details
+        chemist_details = []
+        for cid in p.get("chemist_ids", []):
+            chem = await chemists_col.find_one({"id": cid}, {"_id": 0})
+            if chem:
+                chemist_details.append(chem)
+        p["chemists"] = chemist_details
+    return plans
+
+@api_router.get("/mr/beat-plan/weekly")
+async def get_mr_beat_plan_weekly(user=Depends(require_mr)):
+    today = datetime.now(timezone.utc)
+    dates = [(today + timedelta(days=i)).strftime("%Y-%m-%d") for i in range(7)]
+    weekly = []
+    for d in dates:
+        plans = await beat_plans_col.find({"mr_id": user["id"], "date": d}, {"_id": 0}).to_list(100)
+        for p in plans:
+            doctor_details = []
+            for did in p.get("doctor_ids", []):
+                doc = await doctors_col.find_one({"id": did}, {"_id": 0})
+                if doc:
+                    doctor_details.append(doc)
+            p["doctors"] = doctor_details
+        weekly.append({"date": d, "plans": plans})
+    return weekly
+
+# ─── MR: VISITS ─────────────────────────────────────────────────────────────
+
+@api_router.post("/mr/visits")
+async def create_visit(data: VisitCreate, user=Depends(require_mr)):
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    doctor = await doctors_col.find_one({"id": data.doctor_id}, {"_id": 0})
+    verification = "verified"  # Default; GPS check would go here
+
+    doc = {
+        "id": str(uuid.uuid4()),
+        "mr_id": user["id"],
+        "doctor_id": data.doctor_id,
+        "doctor_name": doctor["name"] if doctor else "Unknown",
+        "beat_plan_id": data.beat_plan_id,
+        "selfie_base64": data.selfie_base64,
+        "latitude": data.latitude,
+        "longitude": data.longitude,
+        "verification_status": verification,
+        "notes": data.notes,
+        "date": today,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await visits_col.insert_one(doc)
+
+    if doctor:
+        await doctors_col.update_one({"id": data.doctor_id}, {"$inc": {"visit_count": 1}})
+
+    doc.pop("_id", None)
+    return doc
+
+@api_router.get("/mr/visits")
+async def get_mr_visits(date: str = Query(None), user=Depends(require_mr)):
+    query = {"mr_id": user["id"]}
+    if date:
+        query["date"] = date
+    return await visits_col.find(query, {"_id": 0}).to_list(1000)
+
+# ─── MR: FUEL EXPENSES ──────────────────────────────────────────────────────
+
+@api_router.post("/mr/fuel-expenses")
+async def create_fuel_expense(data: FuelExpenseCreate, user=Depends(require_mr)):
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    config = await app_config_col.find_one({"key": "system"}, {"_id": 0})
+    fuel_rate = config.get("fuel_rate_per_km", 1.0) if config else 1.0
+
+    existing = await fuel_expenses_col.find_one({"mr_id": user["id"], "date": today}, {"_id": 0})
+
+    if data.reading_type == "start":
+        yesterday = (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%d")
+        prev = await fuel_expenses_col.find_one({"mr_id": user["id"], "date": yesterday}, {"_id": 0})
+        if prev and prev.get("end_reading", 0) > 0 and data.reading < prev["end_reading"]:
+            raise HTTPException(status_code=400, detail=f"Start reading cannot be less than previous day's closing reading ({prev['end_reading']})")
+
+        if existing:
+            await fuel_expenses_col.update_one(
+                {"mr_id": user["id"], "date": today},
+                {"$set": {"start_reading": data.reading, "start_photo_base64": data.photo_base64}}
+            )
+        else:
+            doc = {
+                "id": str(uuid.uuid4()),
+                "mr_id": user["id"],
+                "date": today,
+                "start_reading": data.reading,
+                "end_reading": 0,
+                "start_photo_base64": data.photo_base64,
+                "end_photo_base64": "",
+                "distance": 0,
+                "expense": 0,
+                "fuel_rate": fuel_rate,
+                "status": "open",
+                "created_at": datetime.now(timezone.utc).isoformat(),
+            }
+            await fuel_expenses_col.insert_one(doc)
+            doc.pop("_id", None)
+            return doc
+    elif data.reading_type == "end":
+        if not existing:
+            raise HTTPException(status_code=400, detail="Please record start reading first")
+        if data.reading < existing.get("start_reading", 0):
+            raise HTTPException(status_code=400, detail="End reading cannot be less than start reading")
+        distance = data.reading - existing["start_reading"]
+        expense = distance * fuel_rate
+        await fuel_expenses_col.update_one(
+            {"mr_id": user["id"], "date": today},
+            {"$set": {
+                "end_reading": data.reading, "end_photo_base64": data.photo_base64,
+                "distance": distance, "expense": expense, "status": "closed"
+            }}
+        )
+
+    result = await fuel_expenses_col.find_one({"mr_id": user["id"], "date": today}, {"_id": 0})
+    return result
+
+@api_router.get("/mr/fuel-expenses")
+async def get_mr_fuel_expenses(month: str = Query(None), user=Depends(require_mr)):
+    query = {"mr_id": user["id"]}
+    if month:
+        query["date"] = {"$regex": f"^{month}"}
+    return await fuel_expenses_col.find(query, {"_id": 0}).sort("date", -1).to_list(1000)
+
+# ─── MR: GIFT DISTRIBUTIONS ─────────────────────────────────────────────────
+
+@api_router.get("/mr/gift-distributions")
+async def get_mr_gifts(user=Depends(require_mr)):
+    gifts = await gift_distributions_col.find({"mr_id": user["id"]}, {"_id": 0}).to_list(1000)
+    for g in gifts:
+        doctor = await doctors_col.find_one({"id": g.get("doctor_id")}, {"_id": 0, "name": 1})
+        g["doctor_name"] = doctor["name"] if doctor else "Unknown"
+    return gifts
+
+@api_router.post("/mr/gift-distributions/{gift_id}/submit")
+async def submit_gift_proof(gift_id: str, photo_base64: str = Body(..., embed=True), user=Depends(require_mr)):
+    gift = await gift_distributions_col.find_one({"id": gift_id, "mr_id": user["id"]})
+    if not gift:
+        raise HTTPException(status_code=404, detail="Gift distribution not found")
+    await gift_distributions_col.update_one(
+        {"id": gift_id},
+        {"$set": {"photo_proof_base64": photo_base64, "submitted_at": datetime.now(timezone.utc).isoformat()}}
+    )
+    result = await gift_distributions_col.find_one({"id": gift_id}, {"_id": 0})
+    return result
+
+# ─── MR: SALARY ─────────────────────────────────────────────────────────────
+
+@api_router.get("/mr/salary")
+async def get_mr_salary(month: int = Query(None), year: int = Query(None), user=Depends(require_mr)):
+    now = datetime.now(timezone.utc)
+    if not month:
+        month = now.month
+    if not year:
+        year = now.year
+    config = await salary_configs_col.find_one({"user_id": user["id"], "month": month, "year": year}, {"_id": 0})
+    if not config:
+        return {"message": "No salary record found for this period", "month": month, "year": year}
+    final = (config.get("basic_salary", 0) + config.get("allowances", 0) + config.get("incentives", 0) +
+             config.get("cng_fuel_charges", 0) + config.get("other_payments", 0) -
+             config.get("deductions", 0) - config.get("advance_payments", 0) - config.get("penalties", 0))
+    config["final_salary"] = final
+    return config
+
+# ─── MR: TARGETS ────────────────────────────────────────────────────────────
+
+@api_router.get("/mr/targets")
+async def get_mr_targets(user=Depends(require_mr)):
+    targets = await targets_col.find({"mr_id": user["id"]}, {"_id": 0}).sort("year", -1).to_list(100)
+    for t in targets:
+        pct = (t.get("achieved_value", 0) / t["target_value"] * 100) if t.get("target_value", 0) > 0 else 0
+        t["percentage"] = round(pct, 1)
+        t["status"] = "achieved" if pct >= 100 else ("progress" if pct >= 60 else "failed")
+    return targets
+
+# ─── INCLUDE ROUTER & MIDDLEWARE ─────────────────────────────────────────────
+
 app.include_router(api_router)
 
 app.add_middleware(
@@ -63,12 +840,39 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
+# ─── STARTUP: SEED ADMIN ────────────────────────────────────────────────────
+
+@app.on_event("startup")
+async def seed_admin():
+    admin_email = os.environ.get("ADMIN_EMAIL", "admin@medrep.com")
+    admin_password = os.environ.get("ADMIN_PASSWORD", "Admin@123")
+    existing = await users_col.find_one({"email": admin_email})
+    if not existing:
+        admin_doc = {
+            "id": str(uuid.uuid4()),
+            "email": admin_email,
+            "hashed_password": hash_password(admin_password),
+            "role": "admin",
+            "name": "System Admin",
+            "employee_id": "ADMIN-001",
+            "mobile": "",
+            "designation": "Administrator",
+            "territory": "All",
+            "joining_date": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+            "is_active": True,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        await users_col.insert_one(admin_doc)
+        logger.info(f"Admin seeded: {admin_email}")
+
+    config = await app_config_col.find_one({"key": "system"})
+    if not config:
+        await app_config_col.insert_one({
+            "key": "system",
+            "fuel_rate_per_km": float(os.environ.get("FUEL_RATE_PER_KM", "1.0")),
+            "bike_name": "Bajaj Freedom 125 CNG",
+        })
+        logger.info("System config seeded")
 
 @app.on_event("shutdown")
 async def shutdown_db_client():
