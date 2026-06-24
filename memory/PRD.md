@@ -17,6 +17,7 @@ A comprehensive medical representative reporting system with mobile app for fiel
 ### Authentication
 - [x] JWT-based login for both Admin and MR
 - [x] Admin seeded on startup (admin@medrep.com)
+- [x] Demo MR seeded on startup (mr1@medrep.com)
 - [x] Admin creates MR accounts with credentials
 - [x] Role-based routing (admin → admin panel, MR → MR app)
 - [x] Secure token storage using expo-secure-store
@@ -27,20 +28,24 @@ A comprehensive medical representative reporting system with mobile app for fiel
 - [x] Monthly attendance trend chart (6 months)
 - [x] Employee management (CRUD - create, list, search, delete MRs)
 - [x] Doctor management (CRUD with classification: Nurture/Intent/Activation)
+- [x] Chemist management (CRUD - create, list, update, delete)
+- [x] Doctor-Chemist bidirectional mapping
 - [x] Gift distribution approval/rejection
 - [x] Fuel rate configuration (configurable ₹/km)
 - [x] Monthly target setting per MR
+- [x] 10-day cycle beat plan auto-generation
 - [x] Salary configuration (basic + allowances + incentives - deductions)
 
 ### MR Mobile App
 - [x] Dashboard with attendance status, visit count, fuel expense, target progress
 - [x] Target vs Achievement with color-coded progress bar (Green ≥100%, Orange 60-99%, Red <60%)
-- [x] Attendance marking with calendar view and monthly summary
+- [x] Attendance marking with live camera selfie + GPS location capture
+- [x] Attendance calendar view and monthly summary
 - [x] Beat plan view (today/weekly) with doctor and chemist details
 - [x] Fuel expense tracking (Bajaj Freedom 125 CNG) with start/end meter readings
+- [x] Gift distribution with live camera photo proof capture
 - [x] Automatic distance and expense calculation
 - [x] Salary view with earnings and deductions breakdown
-- [x] Personal info display
 
 ### Backend API
 - [x] 30+ REST endpoints for all features

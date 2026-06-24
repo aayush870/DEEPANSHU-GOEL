@@ -992,6 +992,27 @@ async def seed_admin():
         })
         logger.info("System config seeded")
 
+    # Seed demo MR account
+    mr_email = "mr1@medrep.com"
+    existing_mr = await users_col.find_one({"email": mr_email})
+    if not existing_mr:
+        mr_doc = {
+            "id": str(uuid.uuid4()),
+            "email": mr_email,
+            "hashed_password": hash_password("MR@123"),
+            "role": "mr",
+            "name": "Rahul Sharma",
+            "employee_id": "MR-001",
+            "mobile": "9876543210",
+            "designation": "Medical Representative",
+            "territory": "North Zone",
+            "joining_date": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+            "is_active": True,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        await users_col.insert_one(mr_doc)
+        logger.info(f"Demo MR seeded: {mr_email}")
+
 @app.on_event("shutdown")
 async def shutdown_db_client():
     client.close()
