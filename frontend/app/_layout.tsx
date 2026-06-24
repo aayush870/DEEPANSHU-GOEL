@@ -18,15 +18,15 @@ function AuthNavigator() {
     if (isLoading) return;
     const inAuth = segments[0] === '(mr)' || segments[0] === '(admin)';
     if (!isAuthenticated && inAuth) {
-      router.replace('/');
+      setTimeout(() => router.replace('/'), 100);
     } else if (isAuthenticated && !inAuth) {
       if (role === 'admin') {
-        router.replace('/(admin)');
+        setTimeout(() => router.replace('/(admin)'), 100);
       } else {
-        router.replace('/(mr)');
+        setTimeout(() => router.replace('/(mr)'), 100);
       }
     }
-  }, [isAuthenticated, role, isLoading]);
+  }, [isAuthenticated, role, isLoading, segments]);
 
   return <Stack screenOptions={{ headerShown: false }} />;
 }
