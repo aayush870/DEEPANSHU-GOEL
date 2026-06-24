@@ -1,0 +1,80 @@
+{
+  "theme": "Light",
+  "archetype": "Archetype 4: Swiss & High-Contrast (Blended with Medical Functionalism)",
+  "typography": {
+    "fonts": {
+      "heading": "Outfit",
+      "body": "IBM Plex Sans",
+      "mono": "JetBrains Mono"
+    },
+    "hierarchy": {
+      "h1": "text-4xl sm:text-5xl tracking-tight font-black",
+      "h2": "text-2xl sm:text-3xl tracking-tight font-bold",
+      "h3": "text-xl font-semibold",
+      "body": "text-base leading-relaxed",
+      "small_labels": "text-xs tracking-[0.2em] uppercase font-bold text-slate-500"
+    }
+  },
+  "colors": {
+    "primary": "#0F172A",
+    "background": "#F8FAFC",
+    "surface": "#FFFFFF",
+    "text_main": "#020617",
+    "text_muted": "#64748B",
+    "semantic": {
+      "target_achieved": "#16A34A",
+      "target_progress": "#F97316",
+      "target_failed": "#DC2626"
+    },
+    "borders": "#E2E8F0"
+  },
+  "layout": {
+    "spacing_system": "Tailwind standard (p-4, p-6, p-8). Use 2x standard padding for forms and dashboard cards to increase breathability and optical clarity.",
+    "admin_dashboard_grid": "grid-cols-1 md:grid-cols-3 lg:grid-cols-4 gap-6. Strict hierarchy. Summary widgets span 1 col, main charts span 2-3.",
+    "mr_mobile_layout": "Mobile-first approach. Stacked cards with generous vertical spacing (gap-6). Limit image heights to max 80vh.",
+    "surfaces": "Cards should use 'Tactile' Neumorphism lightly: flat background matching parent or white, sharp 1px border-slate-200, soft shadow-sm. No heavy glassmorphism for medical/financial data."
+  },
+  "components": {
+    "buttons": "Flat, solid colors. Primary CTA in Slate Black (#0F172A). Subtle hover states (-translate-y-1, shadow-md).",
+    "forms": "Use customized inputs. Left-aligned labels. Generous padding inside inputs (h-12).",
+    "charts": "Recharts customized. STRICTLY use semantic colors for Target vs Achievement visualizations.",
+    "tables": "Dense padding for Admin panel. Alternating row colors (bg-slate-50/bg-white) for high data legibility.",
+    "file_uploads": "Large dashed drop zones or massive camera buttons for photo proofs (bike meters, selfies, gifts)."
+  },
+  "motion": {
+    "hover": "transition-all duration-200 ease-out",
+    "entrance": "Staggered fade-in-up for dashboard widgets and list items.",
+    "accessibility": "Respect prefers-reduced-motion."
+  },
+  "icons_library": "lucide-react",
+  "media": {
+    "logo": {
+      "url": "https://images.unsplash.com/photo-1762939079730-23708c0dd337?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA1NzB8MHwxfHNlYXJjaHwxfHxtZWRpY2FsJTIwbG9nbyUyMGFic3RyYWN0fGVufDB8fHx8MTc4MjMzMjAxM3ww&ixlib=rb-4.1.0&q=85",
+      "description": "Abstract medical logo"
+    },
+    "admin_hero_background": {
+      "url": "https://images.unsplash.com/photo-1551288049-bebda4e38f71?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NTYxOTB8MHwxfHNlYXJjaHwxfHxtZWRpY2FsJTIwZGFzaGJvYXJkJTIwZGF0YXxlbnwwfHx8fDE3ODIzMzIwMTN8MA&ixlib=rb-4.1.0&q=85",
+      "description": "Admin dashboard analytics background"
+    },
+    "doctor_consultation_1": {
+      "url": "https://images.pexels.com/photos/8460125/pexels-photo-8460125.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+      "description": "Doctor checking vitals"
+    },
+    "doctor_consultation_2": {
+      "url": "https://images.pexels.com/photos/8460095/pexels-photo-8460095.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+      "description": "Masked doctor consultation"
+    }
+  },
+  "testing": {
+    "data_testid": "MANDATORY on all interactive and key informational elements (buttons, links, form inputs, status labels) using kebab-case and role-based naming."
+  },
+  "instructions_to_main_agent": [
+    "Strictly follow the color codes for Target vs Achievement logic (Green >= 100%, Orange 60-99%, Red < 60%).",
+    "Use Outfit for all headings and IBM Plex Sans for body text.",
+    "Implement file upload interactions clearly for selfies and meter photos.",
+    "Ensure the layout is highly mobile-optimized for the MR role and strictly desktop-optimized for the Admin role.",
+    "Create and edit .js files instead of .tsx files across the project as per rules.",
+    "Do not use generic SaaS blues or teals. Stick to the high-contrast Slate/Navy and semantic colors provided.",
+    "Ensure 'data-testid' attributes are placed on all actionable components for testing."
+  ]
+}
