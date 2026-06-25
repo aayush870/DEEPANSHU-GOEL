@@ -4,7 +4,8 @@
 A comprehensive medical representative reporting system with mobile app for field MRs and admin panel for management. Built with React Native (Expo) frontend and FastAPI backend with MongoDB.
 
 ## Architecture
-- **Frontend**: Expo Router (file-based routing), React Native
+- **Mobile App (MR Only)**: Expo Router (file-based routing), React Native — for field MRs
+- **Admin Web Portal**: HTML/CSS/JS SPA served at `/api/admin-web/` — for administrators
 - **Backend**: FastAPI with MongoDB
 - **Auth**: JWT-based, admin creates MR credentials
 
