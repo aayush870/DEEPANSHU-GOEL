@@ -168,6 +168,7 @@ function renderLayout() {
     { id: 'doctors', icon: '🏥', label: 'Doctors & Chemists' },
     { id: 'approvals', icon: '✅', label: 'Approvals' },
     { id: 'attendance', icon: '📅', label: 'Attendance' },
+    { id: 'salary', icon: '💰', label: 'Salary & Advances' },
     { id: 'beatplans', icon: '🗺️', label: 'Beat Plans' },
     { id: 'settings', icon: '⚙️', label: 'Settings' },
   ];
@@ -199,6 +200,7 @@ async function loadPage() {
       case 'doctors': await loadDoctors(main); break;
       case 'approvals': await loadApprovals(main); break;
       case 'attendance': await loadAttendance(main); break;
+      case 'salary': await loadSalary(main); break;
       case 'beatplans': await loadBeatPlans(main); break;
       case 'settings': await loadSettings(main); break;
     }
@@ -416,6 +418,130 @@ async function showAssignGift() {
       })});
       modal.remove(); loadPage();
     } catch(e){document.getElementById('ag-msg').innerHTML=`<div class="error-msg">${e.message}</div>`;}
+  });
+}
+
+// ── SALARY & ADVANCES ──
+async function loadSalary(el) {
+  if (!employees.length) employees = await apiFetch('/admin/employees');
+  const advances = await apiFetch('/admin/advances');
+  const salaryConfigs = await apiFetch('/admin/salary-configs');
+  const now = new Date();
+  const curMonth = now.getMonth()+1, curYear = now.getFullYear();
+
+  el.innerHTML = `<div class="main-header"><h1>Salary & Advances</h1><div class="actions"><button class="btn btn-red btn-sm" id="add-advance-btn">+ Record Advance</button><button class="btn btn-primary btn-sm" id="set-salary-btn">+ Set Salary</button></div></div>
+
+    <div class="card"><h3>💰 Salary Configurations</h3>
+      <table><thead><tr><th>Employee</th><th>Month</th><th>Basic</th><th>Allowances</th><th>Incentives</th><th>Deductions</th><th>Net Salary</th></tr></thead><tbody>
+      ${salaryConfigs.length===0?'<tr><td colspan="7" class="text-center text-muted">No salary configs. Click "Set Salary" to add.</td></tr>':
+      salaryConfigs.map(s=>`<tr><td><strong>${s.employee_name||'—'}</strong></td><td>${s.month}/${s.year}</td><td>₹${(s.basic_salary||0).toLocaleString()}</td>
+        <td>₹${(s.allowances||0).toLocaleString()}</td><td>₹${(s.incentives||0).toLocaleString()}</td>
+        <td style="color:var(--red)">₹${((s.deductions||0)+(s.advance_payments||0)).toLocaleString()}</td>
+        <td><strong style="color:var(--green)">₹${(s.final_salary||0).toLocaleString()}</strong></td></tr>`).join('')}
+      </tbody></table></div>
+
+    <div class="card"><h3>📋 Advance Deductions</h3>
+      <table><thead><tr><th>Employee</th><th>Amount</th><th>Reason</th><th>Month</th><th>Date</th><th>Actions</th></tr></thead><tbody>
+      ${advances.length===0?'<tr><td colspan="6" class="text-center text-muted">No advance deductions recorded</td></tr>':
+      advances.map(a=>`<tr><td><strong>${a.employee_name}</strong></td><td style="color:var(--red);font-weight:700">₹${(a.amount||0).toLocaleString()}</td>
+        <td>${a.reason||'—'}</td><td>${a.month}/${a.year}</td>
+        <td>${new Date(a.created_at).toLocaleDateString('en-IN')}</td>
+        <td><button class="btn btn-red btn-sm del-adv" data-id="${a.id}">Delete</button></td></tr>`).join('')}
+      </tbody></table></div>
+
+    ${employees.length?`<div class="card"><h3>📊 Salary Report</h3>
+      <div class="flex-row" style="align-items:end;margin-bottom:16px">
+        <div class="form-group" style="flex:2"><label>Select MR</label><select id="sr-mr">${employees.map(e=>`<option value="${e.id}">${e.name}</option>`).join('')}</select></div>
+        <button class="btn btn-blue btn-sm" id="view-report-btn" style="height:44px;margin-bottom:16px">View Report</button>
+      </div>
+      <div id="salary-report-content"></div></div>`:''}`;
+
+  document.getElementById('add-advance-btn')?.addEventListener('click', showAddAdvance);
+  document.getElementById('set-salary-btn')?.addEventListener('click', showSetSalary);
+  document.querySelectorAll('.del-adv').forEach(b=>b.addEventListener('click', async()=>{
+    if(confirm('Delete this advance?')){await apiFetch(`/admin/advances/${b.dataset.id}`,{method:'DELETE'});loadSalary(el);}
+  }));
+  document.getElementById('view-report-btn')?.addEventListener('click', async()=>{
+    const mrId=document.getElementById('sr-mr').value;
+    try{
+      const rpt=await apiFetch(`/admin/salary-report/${mrId}?month=${curMonth}&year=${curYear}`);
+      document.getElementById('salary-report-content').innerHTML=`
+        <div style="background:var(--alt);border-radius:12px;padding:20px">
+          <h4 style="margin-bottom:12px">${rpt.employee_name} — ${rpt.month}/${rpt.year}</h4>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+            <div><span class="text-muted">Present Days:</span> <strong>${rpt.present_days}</strong></div>
+            <div><span class="text-muted">Basic:</span> <strong>₹${rpt.basic_salary.toLocaleString()}</strong></div>
+            <div><span class="text-muted">Allowances:</span> <strong>₹${rpt.allowances.toLocaleString()}</strong></div>
+            <div><span class="text-muted">Incentives:</span> <strong>₹${rpt.incentives.toLocaleString()}</strong></div>
+            <div><span class="text-muted">Fuel Reimb.:</span> <strong>₹${rpt.fuel_reimbursement.toLocaleString()}</strong></div>
+            <div><span class="text-muted">Total Earnings:</span> <strong style="color:var(--green)">₹${rpt.total_earnings.toLocaleString()}</strong></div>
+            <div><span class="text-muted">Deductions:</span> <strong style="color:var(--red)">₹${rpt.admin_deductions.toLocaleString()}</strong></div>
+            <div><span class="text-muted">Advances:</span> <strong style="color:var(--red)">₹${rpt.advance_taken.toLocaleString()}</strong></div>
+            <div><span class="text-muted">Penalties:</span> <strong style="color:var(--red)">₹${rpt.penalties.toLocaleString()}</strong></div>
+            <div><span class="text-muted">Total Deductions:</span> <strong style="color:var(--red)">₹${rpt.total_deductions.toLocaleString()}</strong></div>
+          </div>
+          <div style="margin-top:16px;padding-top:16px;border-top:2px solid var(--border);text-align:center">
+            <span class="text-muted">Net Payable</span><br>
+            <span style="font-size:32px;font-weight:900;color:var(--green)">₹${rpt.net_salary.toLocaleString()}</span>
+          </div>
+        </div>`;
+    }catch(e){document.getElementById('salary-report-content').innerHTML=`<div class="error-msg">${e.message}</div>`;}
+  });
+}
+
+function showAddAdvance() {
+  const modal = document.createElement('div'); modal.className='modal-overlay';
+  modal.innerHTML=`<div class="modal"><h2>Record Advance Deduction <button class="close-btn" id="close-modal">&times;</button></h2>
+    <div id="adv-msg"></div>
+    <p class="text-muted mb-4">Record an advance payment taken by MR. This will be deducted from their salary.</p>
+    <div class="form-group"><label>Select MR</label><select id="adv-mr">${employees.map(e=>`<option value="${e.id}">${e.name}</option>`).join('')}</select></div>
+    <div class="form-group"><label>Amount (₹)</label><input id="adv-amt" type="number" placeholder="e.g. 5000"></div>
+    <div class="form-group"><label>Reason</label><input id="adv-reason" placeholder="e.g. Salary Advance, Personal Loan"></div>
+    <div class="flex-row"><div class="form-group"><label>Month</label><input id="adv-month" type="number" min="1" max="12" value="${new Date().getMonth()+1}"></div>
+    <div class="form-group"><label>Year</label><input id="adv-year" type="number" value="${new Date().getFullYear()}"></div></div>
+    <button class="btn btn-red btn-block mt-2" id="submit-adv">Record Advance</button></div>`;
+  document.body.appendChild(modal);
+  document.getElementById('close-modal').addEventListener('click',()=>modal.remove());
+  modal.addEventListener('click',e=>{if(e.target===modal)modal.remove();});
+  document.getElementById('submit-adv').addEventListener('click', async()=>{
+    try{
+      await apiFetch('/admin/advances',{method:'POST',body:JSON.stringify({
+        user_id:document.getElementById('adv-mr').value, amount:parseFloat(document.getElementById('adv-amt').value),
+        reason:document.getElementById('adv-reason').value, month:parseInt(document.getElementById('adv-month').value),
+        year:parseInt(document.getElementById('adv-year').value)
+      })});
+      modal.remove(); loadPage();
+    }catch(e){document.getElementById('adv-msg').innerHTML=`<div class="error-msg">${e.message}</div>`;}
+  });
+}
+
+function showSetSalary() {
+  const modal = document.createElement('div'); modal.className='modal-overlay';
+  modal.innerHTML=`<div class="modal"><h2>Set Salary <button class="close-btn" id="close-modal">&times;</button></h2>
+    <div id="sal-msg"></div>
+    <div class="form-group"><label>Select MR</label><select id="sal-mr">${employees.map(e=>`<option value="${e.id}">${e.name}</option>`).join('')}</select></div>
+    <div class="flex-row"><div class="form-group"><label>Month</label><input id="sal-month" type="number" min="1" max="12" value="${new Date().getMonth()+1}"></div>
+    <div class="form-group"><label>Year</label><input id="sal-year" type="number" value="${new Date().getFullYear()}"></div></div>
+    <div class="form-group"><label>Basic Salary (₹)</label><input id="sal-basic" type="number" placeholder="e.g. 25000"></div>
+    <div class="flex-row"><div class="form-group"><label>Allowances (₹)</label><input id="sal-allow" type="number" value="0"></div>
+    <div class="form-group"><label>Incentives (₹)</label><input id="sal-inc" type="number" value="0"></div></div>
+    <div class="flex-row"><div class="form-group"><label>Deductions (₹)</label><input id="sal-ded" type="number" value="0"></div>
+    <div class="form-group"><label>Penalties (₹)</label><input id="sal-pen" type="number" value="0"></div></div>
+    <button class="btn btn-primary btn-block mt-2" id="submit-sal">Save Salary Config</button></div>`;
+  document.body.appendChild(modal);
+  document.getElementById('close-modal').addEventListener('click',()=>modal.remove());
+  modal.addEventListener('click',e=>{if(e.target===modal)modal.remove();});
+  document.getElementById('submit-sal').addEventListener('click', async()=>{
+    try{
+      await apiFetch('/admin/salary-configs',{method:'POST',body:JSON.stringify({
+        user_id:document.getElementById('sal-mr').value, month:parseInt(document.getElementById('sal-month').value),
+        year:parseInt(document.getElementById('sal-year').value), basic_salary:parseFloat(document.getElementById('sal-basic').value||0),
+        allowances:parseFloat(document.getElementById('sal-allow').value||0), incentives:parseFloat(document.getElementById('sal-inc').value||0),
+        deductions:parseFloat(document.getElementById('sal-ded').value||0), penalties:parseFloat(document.getElementById('sal-pen').value||0),
+        cng_fuel_charges:0, other_payments:0, advance_payments:0
+      })});
+      modal.remove(); loadPage();
+    }catch(e){document.getElementById('sal-msg').innerHTML=`<div class="error-msg">${e.message}</div>`;}
   });
 }
 

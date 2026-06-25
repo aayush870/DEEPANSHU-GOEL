@@ -174,6 +174,13 @@ class GiftAssignCreate(BaseModel):
     gift_name: str
     quantity: str = ""
 
+class AdvanceRecord(BaseModel):
+    user_id: str
+    amount: float
+    reason: str = ""
+    month: int
+    year: int
+
 class BeatPlanGenerateRequest(BaseModel):
     mr_id: str
     start_date: str  # YYYY-MM-DD
@@ -636,6 +643,82 @@ async def update_salary_config(config_id: str, data: SalaryConfigUpdate, admin=D
     config["final_salary"] = final
     return config
 
+# ─── ADMIN: ADVANCES ────────────────────────────────────────────────────────
+
+@api_router.post("/admin/advances")
+async def record_advance(data: AdvanceRecord, admin=Depends(require_admin)):
+    user = await users_col.find_one({"id": data.user_id}, {"_id": 0})
+    if not user:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    doc = {
+        "id": str(uuid.uuid4()),
+        "user_id": data.user_id,
+        "amount": data.amount,
+        "reason": data.reason,
+        "month": data.month,
+        "year": data.year,
+        "recorded_by": admin["id"],
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await db["advances"].insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+@api_router.get("/admin/advances")
+async def list_advances(user_id: str = Query(None), month: int = Query(None), year: int = Query(None), admin=Depends(require_admin)):
+    query = {}
+    if user_id: query["user_id"] = user_id
+    if month: query["month"] = month
+    if year: query["year"] = year
+    advances = await db["advances"].find(query, {"_id": 0}).sort("created_at", -1).to_list(1000)
+    for a in advances:
+        u = await users_col.find_one({"id": a.get("user_id")}, {"_id": 0, "name": 1})
+        a["employee_name"] = u["name"] if u else "Unknown"
+    return advances
+
+@api_router.delete("/admin/advances/{advance_id}")
+async def delete_advance(advance_id: str, admin=Depends(require_admin)):
+    result = await db["advances"].delete_one({"id": advance_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Advance not found")
+    return {"message": "Advance deleted"}
+
+@api_router.get("/admin/salary-report/{employee_id}")
+async def admin_salary_report(employee_id: str, month: int = Query(None), year: int = Query(None), admin=Depends(require_admin)):
+    now = datetime.now(timezone.utc)
+    if not month: month = now.month
+    if not year: year = now.year
+    month_str = f"{year}-{month:02d}"
+    user = await users_col.find_one({"id": employee_id}, {"_id": 0})
+    if not user: raise HTTPException(status_code=404, detail="Employee not found")
+    config = await salary_configs_col.find_one({"user_id": employee_id, "month": month, "year": year}, {"_id": 0})
+    basic = config.get("basic_salary", 0) if config else 0
+    allowances = config.get("allowances", 0) if config else 0
+    incentives = config.get("incentives", 0) if config else 0
+    other_pay = config.get("other_payments", 0) if config else 0
+    penalties = config.get("penalties", 0) if config else 0
+    admin_deductions = config.get("deductions", 0) if config else 0
+    admin_advance_cfg = config.get("advance_payments", 0) if config else 0
+    att_recs = await attendance_col.find({"user_id": employee_id, "date": {"$regex": f"^{month_str}"}}).to_list(1000)
+    present_days = len([r for r in att_recs if r.get("status") == "present"])
+    fuel_recs = await fuel_expenses_col.find({"mr_id": employee_id, "date": {"$regex": f"^{month_str}"}}).to_list(1000)
+    total_fuel = sum(f.get("expense", 0) for f in fuel_recs)
+    advances = await db["advances"].find({"user_id": employee_id, "month": month, "year": year}, {"_id": 0}).to_list(100)
+    total_advances = sum(a.get("amount", 0) for a in advances)
+    total_earnings = basic + allowances + incentives + total_fuel + other_pay
+    total_deductions = admin_deductions + total_advances + admin_advance_cfg + penalties
+    return {
+        "employee_name": user.get("name", ""), "employee_id_code": user.get("employee_id", ""),
+        "month": month, "year": year, "present_days": present_days,
+        "basic_salary": basic, "allowances": allowances, "incentives": incentives,
+        "fuel_reimbursement": total_fuel, "other_payments": other_pay,
+        "total_earnings": total_earnings, "admin_deductions": admin_deductions,
+        "advance_taken": total_advances, "advance_from_config": admin_advance_cfg,
+        "penalties": penalties, "total_deductions": total_deductions,
+        "net_salary": total_earnings - total_deductions,
+        "advances_detail": advances, "has_salary_config": config is not None,
+    }
+
 # ─── ADMIN: DASHBOARD ───────────────────────────────────────────────────────
 
 @api_router.get("/admin/dashboard")
@@ -935,6 +1018,66 @@ async def get_mr_salary(month: int = Query(None), year: int = Query(None), user=
              config.get("deductions", 0) - config.get("advance_payments", 0) - config.get("penalties", 0))
     config["final_salary"] = final
     return config
+
+@api_router.get("/mr/salary-summary")
+async def get_mr_salary_summary(user=Depends(require_mr)):
+    """Real-time salary summary based on attendance, fuel, advances for current month."""
+    now = datetime.now(timezone.utc)
+    month = now.month
+    year = now.year
+    month_str = f"{year}-{month:02d}"
+
+    # Get salary config
+    config = await salary_configs_col.find_one({"user_id": user["id"], "month": month, "year": year}, {"_id": 0})
+    basic = config.get("basic_salary", 0) if config else 0
+    allowances = config.get("allowances", 0) if config else 0
+    incentives = config.get("incentives", 0) if config else 0
+    other_pay = config.get("other_payments", 0) if config else 0
+    penalties = config.get("penalties", 0) if config else 0
+
+    # Calculate attendance-based info
+    attendance_records = await attendance_col.find({"user_id": user["id"], "date": {"$regex": f"^{month_str}"}}).to_list(1000)
+    present_days = len([r for r in attendance_records if r.get("status") == "present"])
+    total_working_days = now.day  # up to today
+
+    # Calculate fuel reimbursement from actual fuel expenses
+    fuel_records = await fuel_expenses_col.find({"mr_id": user["id"], "date": {"$regex": f"^{month_str}"}}).to_list(1000)
+    total_fuel = sum(f.get("expense", 0) for f in fuel_records)
+    total_distance = sum(f.get("distance", 0) for f in fuel_records)
+
+    # Get advances
+    advances = await db["advances"].find({"user_id": user["id"], "month": month, "year": year}, {"_id": 0}).to_list(100)
+    total_advances = sum(a.get("amount", 0) for a in advances)
+
+    # Admin-set deductions
+    admin_deductions = config.get("deductions", 0) if config else 0
+    admin_advance = config.get("advance_payments", 0) if config else 0
+
+    total_earnings = basic + allowances + incentives + total_fuel + other_pay
+    total_deductions = admin_deductions + total_advances + admin_advance + penalties
+    net_salary = total_earnings - total_deductions
+
+    return {
+        "month": month,
+        "year": year,
+        "present_days": present_days,
+        "working_days_so_far": total_working_days,
+        "basic_salary": basic,
+        "allowances": allowances,
+        "incentives": incentives,
+        "fuel_reimbursement": total_fuel,
+        "total_distance_km": total_distance,
+        "other_payments": other_pay,
+        "total_earnings": total_earnings,
+        "admin_deductions": admin_deductions,
+        "advance_taken": total_advances,
+        "advance_from_config": admin_advance,
+        "penalties": penalties,
+        "total_deductions": total_deductions,
+        "net_salary": net_salary,
+        "advances_detail": advances,
+        "has_salary_config": config is not None,
+    }
 
 # ─── MR: TARGETS ────────────────────────────────────────────────────────────
 
