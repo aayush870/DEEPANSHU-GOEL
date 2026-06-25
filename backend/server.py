@@ -142,6 +142,14 @@ class BeatPlanCreate(BaseModel):
     doctor_ids: List[str] = []
     chemist_ids: List[str] = []
 
+class BeatPlanUpdate(BaseModel):
+    area: Optional[str] = None
+    date: Optional[str] = None
+    cycle_day: Optional[int] = None
+    doctor_ids: Optional[List[str]] = None
+    chemist_ids: Optional[List[str]] = None
+    status: Optional[str] = None
+
 class SalaryConfigCreate(BaseModel):
     user_id: str
     month: int
@@ -407,8 +415,69 @@ async def link_doctor_chemist(data: DoctorChemistLink, admin=Depends(require_adm
 # ─── ADMIN: BEAT PLAN ───────────────────────────────────────────────────────
 
 @api_router.get("/admin/beat-plans")
-async def list_beat_plans(admin=Depends(require_admin)):
-    return await beat_plans_col.find({}, {"_id": 0}).to_list(1000)
+async def list_beat_plans(mr_id: str = Query(None), area: str = Query(None), date_from: str = Query(None), date_to: str = Query(None), admin=Depends(require_admin)):
+    query = {}
+    if mr_id: query["mr_id"] = mr_id
+    if area: query["area"] = {"$regex": area, "$options": "i"}
+    if date_from and date_to:
+        query["date"] = {"$gte": date_from, "$lte": date_to}
+    elif date_from:
+        query["date"] = {"$gte": date_from}
+    elif date_to:
+        query["date"] = {"$lte": date_to}
+    plans = await beat_plans_col.find(query, {"_id": 0}).sort("date", 1).to_list(1000)
+    # Populate doctor names
+    for p in plans:
+        doc_names = []
+        for did in p.get("doctor_ids", []):
+            doc = await doctors_col.find_one({"id": did}, {"_id": 0, "name": 1, "classification": 1, "specialization": 1})
+            if doc:
+                doc_names.append({"id": did, "name": doc["name"], "classification": doc.get("classification", ""), "specialization": doc.get("specialization", "")})
+        p["doctors"] = doc_names
+        chem_names = []
+        for cid in p.get("chemist_ids", []):
+            ch = await chemists_col.find_one({"id": cid}, {"_id": 0, "name": 1})
+            if ch: chem_names.append({"id": cid, "name": ch["name"]})
+        p["chemists"] = chem_names
+        mr = await users_col.find_one({"id": p.get("mr_id")}, {"_id": 0, "name": 1})
+        p["mr_name"] = mr["name"] if mr else "Unknown"
+    return plans
+
+@api_router.get("/admin/beat-plans/routes-summary")
+async def beat_plan_routes_summary(admin=Depends(require_admin)):
+    """Get unique areas/routes with doctor counts and MR assignments."""
+    plans = await beat_plans_col.find({}, {"_id": 0}).to_list(1000)
+    routes = {}
+    for p in plans:
+        area = p.get("area", "Unknown")
+        if area not in routes:
+            routes[area] = {"area": area, "doctor_ids": set(), "chemist_ids": set(), "mr_ids": set(), "plan_count": 0, "dates": []}
+        routes[area]["doctor_ids"].update(p.get("doctor_ids", []))
+        routes[area]["chemist_ids"].update(p.get("chemist_ids", []))
+        routes[area]["mr_ids"].add(p.get("mr_id", ""))
+        routes[area]["plan_count"] += 1
+        routes[area]["dates"].append(p.get("date", ""))
+    result = []
+    for area, data in routes.items():
+        # Get doctor details
+        doc_details = []
+        for did in data["doctor_ids"]:
+            doc = await doctors_col.find_one({"id": did}, {"_id": 0, "name": 1, "classification": 1, "specialization": 1, "phone": 1})
+            if doc: doc_details.append({**doc, "id": did})
+        mr_names = []
+        for mid in data["mr_ids"]:
+            mr = await users_col.find_one({"id": mid}, {"_id": 0, "name": 1})
+            if mr: mr_names.append(mr["name"])
+        result.append({
+            "area": area,
+            "doctor_count": len(data["doctor_ids"]),
+            "chemist_count": len(data["chemist_ids"]),
+            "plan_count": data["plan_count"],
+            "doctors": doc_details,
+            "mr_names": mr_names,
+            "next_date": min(d for d in data["dates"] if d >= datetime.now(timezone.utc).strftime("%Y-%m-%d")) if [d for d in data["dates"] if d >= datetime.now(timezone.utc).strftime("%Y-%m-%d")] else "—",
+        })
+    return sorted(result, key=lambda x: x["area"])
 
 @api_router.post("/admin/beat-plans")
 async def create_beat_plan(data: BeatPlanCreate, admin=Depends(require_admin)):
@@ -488,6 +557,23 @@ async def delete_beat_plan(plan_id: str, admin=Depends(require_admin)):
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Beat plan not found")
     return {"message": "Beat plan deleted"}
+
+@api_router.put("/admin/beat-plans/{plan_id}")
+async def update_beat_plan(plan_id: str, data: BeatPlanUpdate, admin=Depends(require_admin)):
+    update_data = {k: v for k, v in data.dict().items() if v is not None}
+    if not update_data:
+        raise HTTPException(status_code=400, detail="No fields to update")
+    result = await beat_plans_col.update_one({"id": plan_id}, {"$set": update_data})
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Beat plan not found")
+    updated = await beat_plans_col.find_one({"id": plan_id}, {"_id": 0})
+    # Populate doctor names
+    doc_names = []
+    for did in updated.get("doctor_ids", []):
+        doc = await doctors_col.find_one({"id": did}, {"_id": 0, "name": 1, "classification": 1})
+        if doc: doc_names.append({"id": did, "name": doc["name"], "classification": doc.get("classification", "")})
+    updated["doctors"] = doc_names
+    return updated
 
 # ─── ADMIN: TARGETS ─────────────────────────────────────────────────────────
 

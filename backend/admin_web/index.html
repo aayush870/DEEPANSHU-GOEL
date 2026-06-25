@@ -564,17 +564,176 @@ async function loadAttendance(el) {
 
 // ── BEAT PLANS ──
 async function loadBeatPlans(el) {
-  beatPlans = await apiFetch('/admin/beat-plans');
   if (!employees.length) employees = await apiFetch('/admin/employees');
+  if (!doctors.length) doctors = await apiFetch('/admin/doctors');
   const empMap = Object.fromEntries(employees.map(e => [e.id, e.name]));
-  el.innerHTML = `<div class="main-header"><h1>Beat Plans</h1><button class="btn btn-blue btn-sm" id="gen-bp-btn">⚡ Generate 10-Day Cycle</button></div>
-    <div class="card"><table><thead><tr><th>Date</th><th>MR</th><th>Area</th><th>Cycle Day</th><th>Doctors</th><th>Status</th></tr></thead><tbody>
-    ${beatPlans.length===0?'<tr><td colspan="6" class="text-center text-muted">No beat plans</td></tr>':
-    beatPlans.sort((a,b)=>a.date.localeCompare(b.date)).map(p=>`<tr><td>${p.date}</td><td>${empMap[p.mr_id]||'—'}</td><td><strong>${p.area}</strong></td>
-      <td><span class="badge badge-blue">Day ${p.cycle_day}</span></td><td>${(p.doctor_ids||[]).length} doctors</td>
-      <td><span class="badge badge-gray">${p.status}</span></td></tr>`).join('')}
-    </tbody></table></div>`;
+
+  // Get routes summary
+  let routesSummary = [];
+  try { routesSummary = await apiFetch('/admin/beat-plans/routes-summary'); } catch(e) {}
+
+  // Get all areas for filter
+  const allAreas = [...new Set(routesSummary.map(r => r.area))];
+
+  el.innerHTML = `<div class="main-header"><h1>Beat Plans</h1><div class="actions"><button class="btn btn-blue btn-sm" id="gen-bp-btn">⚡ Generate 10-Day Cycle</button></div></div>
+
+    ${routesSummary.length > 0 ? `<div class="card"><h3>🗺️ Route Summary — Doctor Count per Area</h3>
+      <div class="stats-grid" style="margin-top:12px">
+        ${routesSummary.map(r => `<div class="stat-card" style="cursor:pointer;border-left:4px solid ${r.doctor_count>=3?'var(--green)':r.doctor_count>=1?'var(--orange)':'var(--red)'}" data-filter-area="${r.area}" class="route-filter-card">
+          <div style="font-size:13px;font-weight:700;color:var(--text);margin-bottom:4px">${r.area}</div>
+          <div class="stat-val" style="font-size:24px">${r.doctor_count}</div>
+          <div class="stat-label">Doctors</div>
+          <div style="margin-top:8px;font-size:11px;color:var(--muted)">${r.chemist_count} chemists · ${r.plan_count} plans</div>
+          <div style="font-size:11px;color:var(--muted)">MRs: ${r.mr_names.join(', ')||'—'}</div>
+          <div style="margin-top:6px">${r.doctors.map(d => {
+            const cls = d.classification==='activation'?'badge-green':d.classification==='intent'?'badge-orange':'badge-blue';
+            return `<span class="badge ${cls}" style="margin:2px">${d.name}</span>`;
+          }).join('')}</div>
+        </div>`).join('')}
+      </div></div>` : ''}
+
+    <div class="card"><h3>📋 All Plans</h3>
+      <div style="display:flex;gap:12px;margin-bottom:16px;flex-wrap:wrap;align-items:end">
+        <div class="form-group" style="margin-bottom:0;min-width:160px">
+          <label>Filter by MR</label>
+          <select id="bp-filter-mr"><option value="">All MRs</option>${employees.map(e=>`<option value="${e.id}">${e.name}</option>`).join('')}</select>
+        </div>
+        <div class="form-group" style="margin-bottom:0;min-width:160px">
+          <label>Filter by Route/Area</label>
+          <select id="bp-filter-area"><option value="">All Routes</option>${allAreas.map(a=>`<option value="${a}">${a}</option>`).join('')}</select>
+        </div>
+        <div class="form-group" style="margin-bottom:0;min-width:140px">
+          <label>From Date</label>
+          <input type="date" id="bp-filter-from" value="${new Date().toISOString().split('T')[0]}">
+        </div>
+        <div class="form-group" style="margin-bottom:0;min-width:140px">
+          <label>To Date</label>
+          <input type="date" id="bp-filter-to" value="${new Date(Date.now()+10*86400000).toISOString().split('T')[0]}">
+        </div>
+        <button class="btn btn-primary btn-sm" id="bp-apply-filter" style="height:44px">Apply Filter</button>
+        <button class="btn btn-outline btn-sm" id="bp-clear-filter" style="height:44px">Clear</button>
+      </div>
+      <div id="bp-table-wrap"><p class="text-muted text-center">Click "Apply Filter" to load plans</p></div>
+    </div>`;
+
+  // Auto-load plans
+  loadFilteredPlans();
+
   document.getElementById('gen-bp-btn')?.addEventListener('click', showGenerateBeatPlan);
+  document.getElementById('bp-apply-filter')?.addEventListener('click', loadFilteredPlans);
+  document.getElementById('bp-clear-filter')?.addEventListener('click', () => {
+    document.getElementById('bp-filter-mr').value = '';
+    document.getElementById('bp-filter-area').value = '';
+    document.getElementById('bp-filter-from').value = '';
+    document.getElementById('bp-filter-to').value = '';
+    loadFilteredPlans();
+  });
+  // Route card click = filter
+  document.querySelectorAll('.route-filter-card').forEach(c => c.addEventListener('click', () => {
+    document.getElementById('bp-filter-area').value = c.dataset.filterArea;
+    loadFilteredPlans();
+  }));
+}
+
+async function loadFilteredPlans() {
+  const mrId = document.getElementById('bp-filter-mr')?.value || '';
+  const area = document.getElementById('bp-filter-area')?.value || '';
+  const from = document.getElementById('bp-filter-from')?.value || '';
+  const to = document.getElementById('bp-filter-to')?.value || '';
+  const wrap = document.getElementById('bp-table-wrap');
+  if (!wrap) return;
+  wrap.innerHTML = '<p class="text-muted text-center">Loading...</p>';
+
+  let url = '/admin/beat-plans?';
+  if (mrId) url += `mr_id=${mrId}&`;
+  if (area) url += `area=${encodeURIComponent(area)}&`;
+  if (from) url += `date_from=${from}&`;
+  if (to) url += `date_to=${to}&`;
+
+  try {
+    const plans = await apiFetch(url);
+    if (plans.length === 0) {
+      wrap.innerHTML = '<p class="text-muted text-center" style="padding:24px">No beat plans match the filter</p>';
+      return;
+    }
+    wrap.innerHTML = `<table><thead><tr><th>Date</th><th>MR</th><th>Route/Area</th><th>Day</th><th>Doctors</th><th>Chemists</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+      ${plans.map(p => `<tr>
+        <td><strong>${p.date}</strong></td>
+        <td>${p.mr_name||'—'}</td>
+        <td style="font-weight:700;color:var(--primary)">${p.area}</td>
+        <td><span class="badge badge-blue">Day ${p.cycle_day}</span></td>
+        <td>
+          <strong>${(p.doctors||[]).length}</strong>
+          <div style="margin-top:4px">${(p.doctors||[]).map(d => {
+            const cls = d.classification==='activation'?'badge-green':d.classification==='intent'?'badge-orange':'badge-blue';
+            return `<span class="badge ${cls}" style="margin:1px;font-size:10px">${d.name}</span>`;
+          }).join('')}</div>
+        </td>
+        <td>${(p.chemists||[]).map(c=>c.name).join(', ')||'—'}</td>
+        <td><span class="badge badge-gray">${p.status}</span></td>
+        <td class="actions">
+          <button class="btn btn-blue btn-sm edit-bp" data-id="${p.id}" data-area="${p.area}" data-date="${p.date}" data-day="${p.cycle_day}" data-doctors='${JSON.stringify((p.doctor_ids||[]))}' data-chemists='${JSON.stringify((p.chemist_ids||[]))}'>Edit</button>
+          <button class="btn btn-red btn-sm del-bp" data-id="${p.id}">Del</button>
+        </td>
+      </tr>`).join('')}</tbody></table>
+      <p class="text-muted mt-2" style="font-size:12px">${plans.length} plan(s) found</p>`;
+
+    wrap.querySelectorAll('.edit-bp').forEach(b => b.addEventListener('click', () => showEditBeatPlan(b.dataset)));
+    wrap.querySelectorAll('.del-bp').forEach(b => b.addEventListener('click', async () => {
+      if (confirm('Delete this plan?')) { await apiFetch(`/admin/beat-plans/${b.dataset.id}`, {method:'DELETE'}); loadFilteredPlans(); }
+    }));
+  } catch(e) { wrap.innerHTML = `<div class="error-msg">${e.message}</div>`; }
+}
+
+function showEditBeatPlan(planData) {
+  const currentDocs = JSON.parse(planData.doctors || '[]');
+  const currentChems = JSON.parse(planData.chemists || '[]');
+  const selDocs = new Set(currentDocs);
+  const selChems = new Set(currentChems);
+
+  const modal = document.createElement('div'); modal.className = 'modal-overlay';
+  modal.innerHTML = `<div class="modal"><h2>Edit Route — ${planData.area} <button class="close-btn" id="close-modal">&times;</button></h2>
+    <div id="edit-bp-msg"></div>
+    <div class="flex-row">
+      <div class="form-group"><label>Route / Area</label><input id="ebp-area" value="${planData.area}"></div>
+      <div class="form-group"><label>Date</label><input id="ebp-date" type="date" value="${planData.date}"></div>
+      <div class="form-group"><label>Cycle Day</label><input id="ebp-day" type="number" min="1" max="10" value="${planData.day}"></div>
+    </div>
+    <div class="form-group"><label>Select Doctors for this Route</label>
+      <div style="max-height:200px;overflow-y:auto;border:1px solid var(--border);border-radius:10px;padding:8px">
+        ${doctors.map(d => {
+          const checked = selDocs.has(d.id);
+          const cls = d.classification==='activation'?'badge-green':d.classification==='intent'?'badge-orange':'badge-blue';
+          return `<div style="display:flex;align-items:center;padding:6px 8px;border-bottom:1px solid var(--alt);cursor:pointer" class="doc-toggle" data-id="${d.id}">
+            <span style="font-size:18px;margin-right:8px">${checked?'☑':'☐'}</span>
+            <span style="flex:1"><strong>${d.name}</strong> <span class="badge ${cls}" style="font-size:10px">${d.classification}</span><br><small class="text-muted">${d.area||'—'} · ${d.specialization||'General'}</small></span>
+          </div>`;
+        }).join('')}
+      </div>
+    </div>
+    <button class="btn btn-primary btn-block mt-2" id="save-edit-bp">Save Changes</button></div>`;
+  document.body.appendChild(modal);
+  document.getElementById('close-modal').addEventListener('click', () => modal.remove());
+  modal.addEventListener('click', e => { if (e.target === modal) modal.remove(); });
+
+  modal.querySelectorAll('.doc-toggle').forEach(t => t.addEventListener('click', () => {
+    const did = t.dataset.id;
+    if (selDocs.has(did)) { selDocs.delete(did); t.querySelector('span').textContent = '☐'; }
+    else { selDocs.add(did); t.querySelector('span').textContent = '☑'; }
+  }));
+
+  document.getElementById('save-edit-bp').addEventListener('click', async () => {
+    try {
+      await apiFetch(`/admin/beat-plans/${planData.id}`, { method: 'PUT', body: JSON.stringify({
+        area: document.getElementById('ebp-area').value,
+        date: document.getElementById('ebp-date').value,
+        cycle_day: parseInt(document.getElementById('ebp-day').value),
+        doctor_ids: Array.from(selDocs),
+      })});
+      document.getElementById('edit-bp-msg').innerHTML = '<div class="success-msg">Route updated!</div>';
+      setTimeout(() => { modal.remove(); loadFilteredPlans(); }, 1000);
+    } catch(e) { document.getElementById('edit-bp-msg').innerHTML = `<div class="error-msg">${e.message}</div>`; }
+  });
 }
 
 async function showGenerateBeatPlan() {
