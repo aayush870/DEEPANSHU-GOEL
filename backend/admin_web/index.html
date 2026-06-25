@@ -164,11 +164,9 @@ function bindLogin() {
 function renderLayout() {
   const pages = [
     { id: 'dashboard', icon: '📊', label: 'Dashboard' },
-    { id: 'employees', icon: '👥', label: 'Employees' },
     { id: 'doctors', icon: '🏥', label: 'Doctors & Chemists' },
     { id: 'approvals', icon: '✅', label: 'Approvals' },
     { id: 'attendance', icon: '📅', label: 'Attendance & Salary' },
-    { id: 'salary', icon: '🏦', label: 'Salary Config' },
     { id: 'beatplans', icon: '🗺️', label: 'Beat Plans' },
     { id: 'settings', icon: '⚙️', label: 'Settings' },
   ];
@@ -196,11 +194,9 @@ async function loadPage() {
   try {
     switch (currentPage) {
       case 'dashboard': await loadDashboard(main); break;
-      case 'employees': await loadEmployees(main); break;
       case 'doctors': await loadDoctors(main); break;
       case 'approvals': await loadApprovals(main); break;
       case 'attendance': await loadAttendance(main); break;
-      case 'salary': await loadSalary(main); break;
       case 'beatplans': await loadBeatPlans(main); break;
       case 'settings': await loadSettings(main); break;
     }
@@ -564,7 +560,7 @@ async function loadAttendance(el) {
       </div>
       <div class="actions">
         <button class="btn btn-outline btn-sm" onclick="window.print()">🖨️ Print</button>
-        <button class="btn btn-primary btn-sm" onclick="navigate('employees')">+ Add Staff</button>
+        <button class="btn btn-primary btn-sm" id="att-add-staff-btn">+ Add Staff</button>
       </div>
     </div>
     <div style="display:flex;align-items:center;gap:16px;margin-bottom:20px">
@@ -590,6 +586,7 @@ async function loadAttendance(el) {
 
   // Tab switch
   el.querySelectorAll('.inner-tab').forEach(t => t.addEventListener('click', () => { innerTab = t.dataset.tab; loadAttendance(el); }));
+  document.getElementById('att-add-staff-btn')?.addEventListener('click', showAddEmployee);
   document.getElementById('att-prev')?.addEventListener('click', () => { attMonth--; if(attMonth<1){attMonth=12;attYear--;} loadAttendance(el); });
   document.getElementById('att-next')?.addEventListener('click', () => { attMonth++; if(attMonth>12){attMonth=1;attYear++;} loadAttendance(el); });
   document.getElementById('att-month')?.addEventListener('change', e => { attMonth=parseInt(e.target.value); loadAttendance(el); });
