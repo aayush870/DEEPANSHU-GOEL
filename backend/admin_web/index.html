@@ -167,8 +167,9 @@ function renderLayout() {
     { id: 'employees', icon: '👥', label: 'Employees' },
     { id: 'doctors', icon: '🏥', label: 'Doctors & Chemists' },
     { id: 'approvals', icon: '✅', label: 'Approvals' },
-    { id: 'attendance', icon: '📅', label: 'Attendance' },
-    { id: 'salary', icon: '💰', label: 'Salary & Advances' },
+    { id: 'attendance', icon: '📅', label: 'Monthly Attendance' },
+    { id: 'salaryreport', icon: '💰', label: 'Salary Report' },
+    { id: 'salary', icon: '🏦', label: 'Salary Config' },
     { id: 'beatplans', icon: '🗺️', label: 'Beat Plans' },
     { id: 'settings', icon: '⚙️', label: 'Settings' },
   ];
@@ -201,6 +202,7 @@ async function loadPage() {
       case 'approvals': await loadApprovals(main); break;
       case 'attendance': await loadAttendance(main); break;
       case 'salary': await loadSalary(main); break;
+      case 'salaryreport': await loadSalaryReport(main); break;
       case 'beatplans': await loadBeatPlans(main); break;
       case 'settings': await loadSettings(main); break;
     }
@@ -545,21 +547,187 @@ function showSetSalary() {
   });
 }
 
-// ── ATTENDANCE ──
+// ── ATTENDANCE (Monthly Grid) ──
+let attMonth = new Date().getMonth()+1;
+let attYear = new Date().getFullYear();
+let attData = null;
+
 async function loadAttendance(el) {
-  const today = new Date().toISOString().split('T')[0];
-  attendance = await apiFetch(`/admin/attendance?date=${today}`);
-  el.innerHTML = `<div class="main-header"><h1>Attendance</h1><p class="text-muted">Today: ${today}</p></div>
-    <div class="stats-grid">
-      <div class="stat-card"><div class="stat-val" style="color:var(--green)">${attendance.filter(a=>a.status==='present').length}</div><div class="stat-label">Present Today</div></div>
+  el.innerHTML = '<p class="text-muted text-center">Loading attendance grid...</p>';
+  try { attData = await apiFetch(`/admin/attendance/monthly?month=${attMonth}&year=${attYear}`); } catch(e) { el.innerHTML=`<div class="error-msg">${e.message}</div>`; return; }
+  const dim = attData.days_in_month;
+  const MONTHS = ['','Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const emps = attData.employees || [];
+
+  el.innerHTML = `<div class="main-header"><h1>Monthly Attendance</h1><div class="actions">
+    <button class="btn btn-outline btn-sm" id="att-print" onclick="window.print()">🖨️ Print</button>
+    <button class="btn btn-primary btn-sm" onclick="navigate('employees')">+ Add Staff</button></div></div>
+    <div style="display:flex;gap:12px;align-items:center;margin-bottom:16px">
+      <button class="btn btn-outline btn-sm" id="att-prev">◀</button>
+      <select id="att-month" style="height:36px;border:1px solid var(--border);border-radius:8px;padding:0 10px;font-weight:700">${[1,2,3,4,5,6,7,8,9,10,11,12].map(m=>`<option value="${m}" ${m===attMonth?'selected':''}>${MONTHS[m]}</option>`).join('')}</select>
+      <input type="number" id="att-year" value="${attYear}" style="width:80px;height:36px;border:1px solid var(--border);border-radius:8px;padding:0 10px;font-weight:700">
+      <button class="btn btn-outline btn-sm" id="att-next">▶</button>
     </div>
-    <div class="card"><table><thead><tr><th>Employee</th><th>Employee ID</th><th>Status</th><th>Marked At</th><th>Location</th></tr></thead><tbody>
-    ${attendance.length===0?'<tr><td colspan="5" class="text-center text-muted">No attendance records for today</td></tr>':
-    attendance.map(a=>`<tr><td><strong>${a.employee_name}</strong></td><td>${a.employee_code}</td>
-      <td><span class="badge badge-green">${a.status}</span></td>
-      <td>${a.marked_at?new Date(a.marked_at).toLocaleTimeString():'—'}</td>
-      <td>${a.latitude&&a.longitude?`${a.latitude.toFixed(4)}, ${a.longitude.toFixed(4)}`:'—'}</td></tr>`).join('')}
-    </tbody></table></div>`;
+    <div class="card" style="overflow-x:auto;padding:8px">
+      <table style="min-width:${800+dim*36}px;font-size:12px" id="att-grid-table">
+        <thead><tr style="position:sticky;top:0;background:var(--surface);z-index:2">
+          <th style="min-width:180px;position:sticky;left:0;background:var(--surface);z-index:3">Staff</th>
+          ${Array.from({length:dim},(_,i)=>`<th style="width:34px;text-align:center;padding:4px 2px">${i+1}</th>`).join('')}
+          <th style="min-width:50px;text-align:center;background:#DCFCE7;color:var(--green)">P</th>
+          <th style="min-width:50px;text-align:center;background:#FEF3C7;color:var(--orange)">H</th>
+          <th style="min-width:50px;text-align:center;background:#FEF2F2;color:var(--red)">A</th>
+        </tr></thead>
+        <tbody>
+        ${emps.length===0?`<tr><td colspan="${dim+4}" class="text-center text-muted" style="padding:24px">No staff found. Add employees first.</td></tr>`:
+        emps.map(emp=>`<tr>
+          <td style="position:sticky;left:0;background:var(--surface);z-index:1;padding:6px 8px;border-right:2px solid var(--border)">
+            <strong style="font-size:13px">${emp.name}</strong><br>
+            <small class="text-muted">${emp.phone||'—'} · ${emp.designation||'MR'}</small>
+          </td>
+          ${Array.from({length:dim},(_,i)=>{
+            const day = `${(i+1).toString().padStart(2,'0')}`;
+            const st = emp.days[day] || '';
+            const bg = st==='present'?'#DCFCE7':st==='halfday'?'#FEF3C7':st==='absent'?'#FEF2F2':'transparent';
+            const txt = st==='present'?'P':st==='halfday'?'H':st==='absent'?'A':'';
+            const clr = st==='present'?'var(--green)':st==='halfday'?'var(--orange)':st==='absent'?'var(--red)':'var(--muted)';
+            return `<td style="text-align:center;padding:2px;cursor:pointer;background:${bg};border:1px solid var(--alt);font-weight:700;color:${clr};font-size:13px;user-select:none" class="att-cell" data-uid="${emp.user_id}" data-day="${day}" data-status="${st}">${txt}</td>`;
+          }).join('')}
+          <td style="text-align:center;font-weight:800;color:var(--green);background:#F0FDF4">${emp.present}</td>
+          <td style="text-align:center;font-weight:800;color:var(--orange);background:#FFFBEB">${emp.halfday}</td>
+          <td style="text-align:center;font-weight:800;color:var(--red);background:#FFF1F2">${emp.absent}</td>
+        </tr>`).join('')}
+        </tbody>
+      </table>
+    </div>`;
+
+  // Cell click handler - cycle through statuses
+  el.querySelectorAll('.att-cell').forEach(cell => {
+    cell.addEventListener('click', async () => {
+      const uid = cell.dataset.uid;
+      const day = cell.dataset.day;
+      let current = cell.dataset.status;
+      // Cycle: "" -> present -> halfday -> absent -> ""
+      const cycle = ['', 'present', 'halfday', 'absent'];
+      const nextIdx = (cycle.indexOf(current) + 1) % cycle.length;
+      const next = cycle[nextIdx];
+      const dateStr = `${attYear}-${attMonth.toString().padStart(2,'0')}-${day}`;
+
+      // Optimistic UI update
+      const bg = next==='present'?'#DCFCE7':next==='halfday'?'#FEF3C7':next==='absent'?'#FEF2F2':'transparent';
+      const txt = next==='present'?'P':next==='halfday'?'H':next==='absent'?'A':'';
+      const clr = next==='present'?'var(--green)':next==='halfday'?'var(--orange)':next==='absent'?'var(--red)':'var(--muted)';
+      cell.style.background = bg;
+      cell.textContent = txt;
+      cell.style.color = clr;
+      cell.dataset.status = next;
+
+      try {
+        await apiFetch('/admin/attendance/set', { method: 'PUT', body: JSON.stringify({ user_id: uid, date: dateStr, status: next }) });
+        // Update summary counts
+        loadAttendance(el);
+      } catch(e) { console.warn('Failed to save:', e); }
+    });
+  });
+
+  // Month navigation
+  document.getElementById('att-prev')?.addEventListener('click', () => { attMonth--; if(attMonth<1){attMonth=12;attYear--;} loadAttendance(el); });
+  document.getElementById('att-next')?.addEventListener('click', () => { attMonth++; if(attMonth>12){attMonth=1;attYear++;} loadAttendance(el); });
+  document.getElementById('att-month')?.addEventListener('change', (e) => { attMonth=parseInt(e.target.value); loadAttendance(el); });
+  document.getElementById('att-year')?.addEventListener('change', (e) => { attYear=parseInt(e.target.value); loadAttendance(el); });
+}
+
+// ── SALARY REPORT ──
+async function loadSalaryReport(el) {
+  const now = new Date();
+  let srMonth = now.getMonth()+1, srYear = now.getFullYear();
+  el.innerHTML = '<p class="text-muted text-center">Loading salary report...</p>';
+  
+  async function renderReport() {
+    let data;
+    try { data = await apiFetch(`/admin/salary-report-all?month=${srMonth}&year=${srYear}`); } catch(e) { el.innerHTML=`<div class="error-msg">${e.message}</div>`; return; }
+    const MONTHS = ['','January','February','March','April','May','June','July','August','September','October','November','December'];
+    const emps = data.employees || [];
+
+    el.innerHTML = `<div class="main-header"><h1>Salary Report</h1><div class="actions">
+      <button class="btn btn-green btn-sm" id="sr-wa-sum">📱 WhatsApp Summary</button></div></div>
+      <div style="display:flex;gap:12px;align-items:center;margin-bottom:16px">
+        <select id="sr-month" style="height:36px;border:1px solid var(--border);border-radius:8px;padding:0 10px;font-weight:700">${[1,2,3,4,5,6,7,8,9,10,11,12].map(m=>`<option value="${m}" ${m===srMonth?'selected':''}>${MONTHS[m]}</option>`).join('')}</select>
+        <input type="number" id="sr-year" value="${srYear}" style="width:80px;height:36px;border:1px solid var(--border);border-radius:8px;padding:0 10px;font-weight:700">
+        <button class="btn btn-primary btn-sm" id="sr-load">Load Report</button>
+      </div>
+      <div class="stats-grid">
+        <div class="stat-card"><div class="stat-label">Month</div><div class="stat-val" style="font-size:18px">${MONTHS[srMonth]} ${srYear}</div></div>
+        <div class="stat-card"><div class="stat-label">Gross Payable</div><div class="stat-val" style="color:var(--green)">₹${data.total_gross.toLocaleString()}</div></div>
+        <div class="stat-card"><div class="stat-label">Total Deductions</div><div class="stat-val" style="color:var(--red)">₹${data.total_deductions.toLocaleString()}</div></div>
+        <div class="stat-card"><div class="stat-label">Net Payable</div><div class="stat-val" style="color:var(--primary)">₹${data.total_net.toLocaleString()}</div></div>
+      </div>
+      <div class="card" style="overflow-x:auto">
+        <table style="min-width:1000px;font-size:13px">
+          <thead><tr>
+            <th>Staff</th><th style="text-align:right">Salary/Mo</th><th style="text-align:right">Daily Wage</th>
+            <th style="text-align:center;background:#DCFCE7;color:var(--green)">P</th>
+            <th style="text-align:center;background:#FEF3C7;color:var(--orange)">H</th>
+            <th style="text-align:center;background:#FEF2F2;color:var(--red)">A</th>
+            <th style="text-align:right">Gross</th>
+            <th style="text-align:right">Deductions</th>
+            <th style="text-align:right;font-weight:800">Net Pay</th>
+            <th>Actions</th>
+          </tr></thead>
+          <tbody>
+          ${emps.length===0?'<tr><td colspan="10" class="text-center text-muted">No employees</td></tr>':
+          emps.map(e=>`<tr>
+            <td><strong>${e.name}</strong><br><small class="text-muted">${e.employee_id} · ${e.phone||''}</small></td>
+            <td style="text-align:right">₹${e.fixed_salary.toLocaleString()}</td>
+            <td style="text-align:right">₹${e.daily_wage.toLocaleString()}</td>
+            <td style="text-align:center;font-weight:700;color:var(--green)">${e.present}</td>
+            <td style="text-align:center;font-weight:700;color:var(--orange)">${e.halfday}</td>
+            <td style="text-align:center;font-weight:700;color:var(--red)">${e.absent}</td>
+            <td style="text-align:right;color:var(--green);font-weight:600">₹${e.gross.toLocaleString()}</td>
+            <td style="text-align:right;color:var(--red);font-weight:600">₹${e.deductions.toLocaleString()}${e.deduction_count?` <small>(${e.deduction_count})</small>`:''}</td>
+            <td style="text-align:right;font-weight:800;font-size:15px;color:${e.net>=0?'var(--green)':'var(--red)'}">₹${e.net.toLocaleString()}</td>
+            <td class="actions" style="white-space:nowrap">
+              <button class="btn btn-red btn-sm sr-deduct" data-uid="${e.user_id}" data-name="${e.name}" style="font-size:11px;height:30px;padding:0 8px">Deduct</button>
+              <button class="btn btn-green btn-sm sr-wa" data-name="${e.name}" data-net="${e.net}" data-gross="${e.gross}" data-ded="${e.deductions}" data-p="${e.present}" data-h="${e.halfday}" style="font-size:11px;height:30px;padding:0 8px">📱</button>
+              <button class="btn btn-blue btn-sm" onclick="window.print()" style="font-size:11px;height:30px;padding:0 8px">PDF</button>
+            </td>
+          </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>`;
+
+    document.getElementById('sr-load')?.addEventListener('click', () => { srMonth=parseInt(document.getElementById('sr-month').value); srYear=parseInt(document.getElementById('sr-year').value); renderReport(); });
+    // Deduct button
+    el.querySelectorAll('.sr-deduct').forEach(b=>b.addEventListener('click',()=>{
+      const uid=b.dataset.uid, name=b.dataset.name;
+      const modal=document.createElement('div');modal.className='modal-overlay';
+      modal.innerHTML=`<div class="modal"><h2>Deduct from ${name} <button class="close-btn" id="close-modal">&times;</button></h2>
+        <div id="srd-msg"></div>
+        <div class="form-group"><label>Amount (₹)</label><input id="srd-amt" type="number" placeholder="e.g. 2000"></div>
+        <div class="form-group"><label>Reason</label><input id="srd-reason" placeholder="e.g. Advance, Penalty"></div>
+        <button class="btn btn-red btn-block mt-2" id="srd-submit">Record Deduction</button></div>`;
+      document.body.appendChild(modal);
+      document.getElementById('close-modal').addEventListener('click',()=>modal.remove());
+      modal.addEventListener('click',e=>{if(e.target===modal)modal.remove();});
+      document.getElementById('srd-submit').addEventListener('click',async()=>{
+        try{
+          await apiFetch('/admin/advances',{method:'POST',body:JSON.stringify({user_id:uid,amount:parseFloat(document.getElementById('srd-amt').value),reason:document.getElementById('srd-reason').value,month:srMonth,year:srYear})});
+          modal.remove(); renderReport();
+        }catch(e){document.getElementById('srd-msg').innerHTML=`<div class="error-msg">${e.message}</div>`;}
+      });
+    }));
+    // WhatsApp per employee
+    el.querySelectorAll('.sr-wa').forEach(b=>b.addEventListener('click',()=>{
+      const msg=`Salary Slip - ${MONTHS[srMonth]} ${srYear}\nName: ${b.dataset.name}\nPresent: ${b.dataset.p} days, Half: ${b.dataset.h} days\nGross: ₹${b.dataset.gross}\nDeductions: ₹${b.dataset.ded}\nNet Pay: ₹${b.dataset.net}`;
+      window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`,'_blank');
+    }));
+    // WhatsApp summary
+    document.getElementById('sr-wa-sum')?.addEventListener('click',()=>{
+      let msg=`💰 Salary Summary - ${MONTHS[srMonth]} ${srYear}\n\nTotal Gross: ₹${data.total_gross.toLocaleString()}\nTotal Deductions: ₹${data.total_deductions.toLocaleString()}\nNet Payable: ₹${data.total_net.toLocaleString()}\n\n`;
+      emps.forEach(e=>{msg+=`${e.name}: ₹${e.net.toLocaleString()} (P:${e.present} H:${e.halfday} A:${e.absent})\n`;});
+      window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`,'_blank');
+    });
+  }
+  renderReport();
 }
 
 // ── BEAT PLANS ──

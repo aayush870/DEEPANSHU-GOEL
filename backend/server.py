@@ -685,6 +685,167 @@ async def admin_list_attendance(date: str = Query(None), admin=Depends(require_a
         r["employee_code"] = user.get("employee_id", "") if user else ""
     return records
 
+@api_router.get("/admin/attendance/monthly")
+async def admin_monthly_attendance(month: int = Query(...), year: int = Query(...), admin=Depends(require_admin)):
+    """Get full month attendance grid for all employees."""
+    month_str = f"{year}-{month:02d}"
+    employees_list = await users_col.find({"role": "mr"}, {"_id": 0, "hashed_password": 0}).to_list(1000)
+    records = await attendance_col.find({"date": {"$regex": f"^{month_str}"}}, {"_id": 0}).to_list(10000)
+
+    # Build grid: { user_id: { "01": "present", "02": "absent", ... } }
+    grid = {}
+    for r in records:
+        uid = r.get("user_id", "")
+        day = r.get("date", "")[-2:]  # last 2 chars = day
+        status = r.get("status", "")
+        if uid not in grid:
+            grid[uid] = {}
+        grid[uid][day] = status
+
+    import calendar
+    days_in_month = calendar.monthrange(year, month)[1]
+
+    result = []
+    for emp in employees_list:
+        uid = emp["id"]
+        emp_grid = grid.get(uid, {})
+        days = {}
+        p_count = 0
+        h_count = 0
+        a_count = 0
+        for d in range(1, days_in_month + 1):
+            day_key = f"{d:02d}"
+            st = emp_grid.get(day_key, "")
+            days[day_key] = st
+            if st == "present":
+                p_count += 1
+            elif st == "halfday":
+                h_count += 1
+            elif st == "absent":
+                a_count += 1
+        result.append({
+            "user_id": uid,
+            "name": emp.get("name", ""),
+            "phone": emp.get("mobile", ""),
+            "employee_id": emp.get("employee_id", ""),
+            "designation": emp.get("designation", ""),
+            "days": days,
+            "present": p_count,
+            "halfday": h_count,
+            "absent": a_count,
+        })
+    return {"employees": result, "days_in_month": days_in_month, "month": month, "year": year}
+
+class AttendanceSetRequest(BaseModel):
+    user_id: str
+    date: str
+    status: str  # "present", "absent", "halfday", ""
+
+@api_router.put("/admin/attendance/set")
+async def admin_set_attendance(data: AttendanceSetRequest, admin=Depends(require_admin)):
+    """Admin sets/updates attendance for any employee on any date."""
+    if data.status == "":
+        # Remove attendance record
+        await attendance_col.delete_one({"user_id": data.user_id, "date": data.date})
+        return {"message": "Attendance cleared", "date": data.date, "status": ""}
+
+    existing = await attendance_col.find_one({"user_id": data.user_id, "date": data.date})
+    if existing:
+        await attendance_col.update_one(
+            {"user_id": data.user_id, "date": data.date},
+            {"$set": {"status": data.status, "marked_at": datetime.now(timezone.utc).isoformat()}}
+        )
+    else:
+        doc = {
+            "id": str(uuid.uuid4()),
+            "user_id": data.user_id,
+            "date": data.date,
+            "selfie_base64": "",
+            "latitude": 0,
+            "longitude": 0,
+            "marked_at": datetime.now(timezone.utc).isoformat(),
+            "status": data.status,
+        }
+        await attendance_col.insert_one(doc)
+    return {"message": "Attendance updated", "date": data.date, "status": data.status}
+
+@api_router.get("/admin/salary-report-all")
+async def admin_salary_report_all(month: int = Query(...), year: int = Query(...), admin=Depends(require_admin)):
+    """Full salary report for all employees for a given month."""
+    month_str = f"{year}-{month:02d}"
+    employees_list = await users_col.find({"role": "mr"}, {"_id": 0, "hashed_password": 0}).to_list(1000)
+
+    import calendar
+    days_in_month = calendar.monthrange(year, month)[1]
+
+    total_gross = 0
+    total_deductions = 0
+    total_net = 0
+    report = []
+
+    for emp in employees_list:
+        uid = emp["id"]
+        config = await salary_configs_col.find_one({"user_id": uid, "month": month, "year": year}, {"_id": 0})
+        basic = config.get("basic_salary", 0) if config else 0
+        allowances = config.get("allowances", 0) if config else 0
+        incentives = config.get("incentives", 0) if config else 0
+        other_pay = config.get("other_payments", 0) if config else 0
+        admin_ded = config.get("deductions", 0) if config else 0
+        penalties = config.get("penalties", 0) if config else 0
+        fixed_salary = basic + allowances
+
+        daily_wage = round(fixed_salary / days_in_month, 2) if days_in_month > 0 else 0
+
+        # Attendance
+        att_recs = await attendance_col.find({"user_id": uid, "date": {"$regex": f"^{month_str}"}}).to_list(1000)
+        p_count = len([r for r in att_recs if r.get("status") == "present"])
+        h_count = len([r for r in att_recs if r.get("status") == "halfday"])
+        a_count = len([r for r in att_recs if r.get("status") == "absent"])
+
+        # Fuel
+        fuel_recs = await fuel_expenses_col.find({"mr_id": uid, "date": {"$regex": f"^{month_str}"}}).to_list(1000)
+        fuel_total = sum(f.get("expense", 0) for f in fuel_recs)
+
+        # Advances
+        advances = await db["advances"].find({"user_id": uid, "month": month, "year": year}, {"_id": 0}).to_list(100)
+        advance_total = sum(a.get("amount", 0) for a in advances)
+
+        worked_days = p_count + (h_count * 0.5)
+        gross = round(daily_wage * worked_days, 2) + incentives + fuel_total + other_pay
+        deductions = admin_ded + advance_total + penalties
+        net = round(gross - deductions, 2)
+
+        total_gross += gross
+        total_deductions += deductions
+        total_net += net
+
+        report.append({
+            "user_id": uid,
+            "name": emp.get("name", ""),
+            "employee_id": emp.get("employee_id", ""),
+            "phone": emp.get("mobile", ""),
+            "fixed_salary": fixed_salary,
+            "daily_wage": daily_wage,
+            "present": p_count,
+            "halfday": h_count,
+            "absent": a_count,
+            "gross": gross,
+            "deductions": deductions,
+            "deduction_count": len(advances),
+            "net": net,
+            "advances": advances,
+            "incentives": incentives,
+            "fuel": fuel_total,
+        })
+
+    return {
+        "month": month, "year": year, "days_in_month": days_in_month,
+        "total_gross": round(total_gross, 2),
+        "total_deductions": round(total_deductions, 2),
+        "total_net": round(total_net, 2),
+        "employees": report,
+    }
+
 # ─── ADMIN: SALARY ──────────────────────────────────────────────────────────
 
 @api_router.get("/admin/salary-configs")
