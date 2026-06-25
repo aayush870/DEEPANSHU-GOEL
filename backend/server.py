@@ -43,6 +43,7 @@ gift_distributions_col = db["gift_distributions"]
 targets_col = db["targets"]
 salary_configs_col = db["salary_configs"]
 app_config_col = db["app_config"]
+sales_col = db["sales"]
 
 app = FastAPI(title="MedRep Reporting API")
 api_router = APIRouter(prefix="/api")
@@ -204,6 +205,14 @@ class ChemistUpdate(BaseModel):
 class DoctorChemistLink(BaseModel):
     doctor_id: str
     chemist_ids: List[str]
+
+class SaleCreate(BaseModel):
+    doctor_id: str
+    mr_id: str = ""
+    amount: float
+    product: str = ""
+    notes: str = ""
+    date: str = ""
 
 # ─── AUTH HELPERS ────────────────────────────────────────────────────────────
 
@@ -1336,6 +1345,100 @@ async def get_mr_targets(user=Depends(require_mr)):
         t["percentage"] = round(pct, 1)
         t["status"] = "achieved" if pct >= 100 else ("progress" if pct >= 60 else "failed")
     return targets
+
+
+# ─── ADMIN: SALES & REPORTS ─────────────────────────────────────────────────
+
+@api_router.post("/admin/sales")
+async def create_sale(data: SaleCreate, admin=Depends(require_admin)):
+    doc = {
+        "id": str(uuid.uuid4()),
+        "doctor_id": data.doctor_id,
+        "mr_id": data.mr_id,
+        "amount": data.amount,
+        "product": data.product,
+        "notes": data.notes,
+        "date": data.date or datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await sales_col.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+@api_router.get("/admin/sales")
+async def list_sales(month: int = Query(None), year: int = Query(None), admin=Depends(require_admin)):
+    now = datetime.now(timezone.utc)
+    if not month: month = now.month
+    if not year: year = now.year
+    month_str = f"{year}-{month:02d}"
+    sales = await sales_col.find({"date": {"$regex": f"^{month_str}"}}, {"_id": 0}).sort("date", -1).to_list(10000)
+    for s in sales:
+        doc = await doctors_col.find_one({"id": s.get("doctor_id")}, {"_id": 0, "name": 1, "area": 1, "classification": 1})
+        s["doctor_name"] = doc["name"] if doc else "Unknown"
+        s["doctor_area"] = doc.get("area", "") if doc else ""
+        s["doctor_classification"] = doc.get("classification", "") if doc else ""
+        if s.get("mr_id"):
+            mr = await users_col.find_one({"id": s["mr_id"]}, {"_id": 0, "name": 1})
+            s["mr_name"] = mr["name"] if mr else ""
+        else:
+            s["mr_name"] = ""
+    return sales
+
+@api_router.delete("/admin/sales/{sale_id}")
+async def delete_sale(sale_id: str, admin=Depends(require_admin)):
+    result = await sales_col.delete_one({"id": sale_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Sale not found")
+    return {"message": "Sale deleted"}
+
+@api_router.get("/admin/reports/sales-summary")
+async def sales_summary_report(month: int = Query(None), year: int = Query(None), admin=Depends(require_admin)):
+    now = datetime.now(timezone.utc)
+    if not month: month = now.month
+    if not year: year = now.year
+    month_str = f"{year}-{month:02d}"
+    sales = await sales_col.find({"date": {"$regex": f"^{month_str}"}}, {"_id": 0}).to_list(10000)
+
+    total_sales = sum(s.get("amount", 0) for s in sales)
+    total_count = len(sales)
+
+    # Per-doctor breakdown
+    doctor_sales = {}
+    for s in sales:
+        did = s.get("doctor_id", "")
+        if did not in doctor_sales:
+            doc = await doctors_col.find_one({"id": did}, {"_id": 0, "name": 1, "area": 1, "classification": 1, "specialization": 1})
+            doctor_sales[did] = {
+                "doctor_id": did,
+                "name": doc["name"] if doc else "Unknown",
+                "area": doc.get("area", "") if doc else "",
+                "classification": doc.get("classification", "") if doc else "",
+                "specialization": doc.get("specialization", "") if doc else "",
+                "total_amount": 0,
+                "sale_count": 0,
+                "products": [],
+            }
+        doctor_sales[did]["total_amount"] += s.get("amount", 0)
+        doctor_sales[did]["sale_count"] += 1
+        if s.get("product") and s["product"] not in doctor_sales[did]["products"]:
+            doctor_sales[did]["products"].append(s["product"])
+
+    doc_list = sorted(doctor_sales.values(), key=lambda x: x["total_amount"], reverse=True)
+
+    # Daily trend
+    daily = {}
+    for s in sales:
+        d = s.get("date", "")
+        daily[d] = daily.get(d, 0) + s.get("amount", 0)
+    daily_trend = [{"date": k, "amount": v} for k, v in sorted(daily.items())]
+
+    return {
+        "month": month, "year": year,
+        "total_sales": round(total_sales, 2),
+        "total_transactions": total_count,
+        "per_doctor": doc_list,
+        "daily_trend": daily_trend,
+    }
 
 # ─── INCLUDE ROUTER & MIDDLEWARE ─────────────────────────────────────────────
 

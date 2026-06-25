@@ -168,6 +168,7 @@ function renderLayout() {
     { id: 'approvals', icon: '✅', label: 'Approvals' },
     { id: 'attendance', icon: '📅', label: 'Attendance & Salary' },
     { id: 'beatplans', icon: '🗺️', label: 'Beat Plans' },
+    { id: 'reports', icon: '📈', label: 'Sales Report' },
     { id: 'settings', icon: '⚙️', label: 'Settings' },
   ];
   return `<div class="app">
@@ -198,6 +199,7 @@ async function loadPage() {
       case 'approvals': await loadApprovals(main); break;
       case 'attendance': await loadAttendance(main); break;
       case 'beatplans': await loadBeatPlans(main); break;
+      case 'reports': await loadReports(main); break;
       case 'settings': await loadSettings(main); break;
     }
   } catch (err) { main.innerHTML = `<div class="error-msg">${err.message}</div>`; }
@@ -857,10 +859,36 @@ async function loadBeatPlans(el) {
     document.getElementById('bp-filter-to').value = '';
     loadFilteredPlans();
   });
-  // Route card click = filter
+  // Route card click = open detail modal
   document.querySelectorAll('.route-filter-card').forEach(c => c.addEventListener('click', () => {
-    document.getElementById('bp-filter-area').value = c.dataset.filterArea;
+    const area = c.dataset.filterArea;
+    const route = routesSummary.find(r => r.area === area);
+    if (!route) return;
+    // Filter plans table
+    document.getElementById('bp-filter-area').value = area;
     loadFilteredPlans();
+    // Show detail modal
+    const modal = document.createElement('div'); modal.className = 'modal-overlay';
+    modal.innerHTML = `<div class="modal" style="max-width:640px">
+      <h2 style="margin-bottom:4px">${route.area} <button class="close-btn" id="close-modal">&times;</button></h2>
+      <p class="text-muted mb-4">${route.doctor_count} doctors · ${route.chemist_count} chemists · ${route.plan_count} scheduled plans</p>
+      <div style="background:var(--alt);border-radius:12px;padding:16px;margin-bottom:16px">
+        <div style="font-size:13px;font-weight:700;color:var(--text);margin-bottom:10px">Doctors in this Route</div>
+        ${route.doctors.map(d => {
+          const cls = d.classification==='activation'?'badge-green':d.classification==='intent'?'badge-orange':'badge-blue';
+          return `<div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--border)">
+            <div style="width:32px;height:32px;border-radius:50%;background:var(--primary);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:12px">${d.name?.[0]||'?'}</div>
+            <div style="flex:1"><strong>${d.name}</strong><br><small class="text-muted">${d.specialization||'General'} · ${d.phone||'No phone'}</small></div>
+            <span class="badge ${cls}">${d.classification}</span>
+          </div>`;
+        }).join('')}
+      </div>
+      <div style="font-size:13px;color:var(--muted)"><strong>Assigned MRs:</strong> ${route.mr_names.join(', ')||'None'}</div>
+      <div style="font-size:13px;color:var(--muted);margin-top:4px"><strong>Next visit:</strong> ${route.next_date}</div>
+    </div>`;
+    document.body.appendChild(modal);
+    document.getElementById('close-modal').addEventListener('click', () => modal.remove());
+    modal.addEventListener('click', e => { if (e.target === modal) modal.remove(); });
   }));
 }
 
@@ -986,6 +1014,120 @@ async function showGenerateBeatPlan() {
       setTimeout(() => { modal.remove(); loadPage(); }, 1500);
     } catch(e){document.getElementById('bp-msg').innerHTML=`<div class="error-msg">${e.message}</div>`;}
   });
+}
+
+// ── SALES REPORT ──
+async function loadReports(el) {
+  const now = new Date();
+  let rpMonth = now.getMonth()+1, rpYear = now.getFullYear();
+  
+  async function renderReports() {
+    el.innerHTML = '<p class="text-muted text-center">Loading sales report...</p>';
+    let data, salesList;
+    try {
+      data = await apiFetch(`/admin/reports/sales-summary?month=${rpMonth}&year=${rpYear}`);
+      salesList = await apiFetch(`/admin/sales?month=${rpMonth}&year=${rpYear}`);
+    } catch(e) { el.innerHTML=`<div class="error-msg">${e.message}</div>`; return; }
+    if (!doctors.length) doctors = await apiFetch('/admin/doctors');
+    if (!employees.length) employees = await apiFetch('/admin/employees');
+
+    const MN = ['','January','February','March','April','May','June','July','August','September','October','November','December'];
+    const maxDocSale = Math.max(...(data.per_doctor||[]).map(d=>d.total_amount), 1);
+
+    el.innerHTML = `
+      <div class="main-header"><h1>Sales Report</h1><div class="actions"><button class="btn btn-primary btn-sm" id="rp-add-sale">+ Record Sale</button></div></div>
+      <div style="display:flex;gap:12px;align-items:center;margin-bottom:20px">
+        <select id="rp-month" style="height:36px;border:1px solid var(--border);border-radius:10px;padding:0 12px;font-weight:700;background:var(--surface)">${[1,2,3,4,5,6,7,8,9,10,11,12].map(m=>`<option value="${m}" ${m===rpMonth?'selected':''}>${MN[m]}</option>`).join('')}</select>
+        <input type="number" id="rp-year" value="${rpYear}" style="width:80px;height:36px;border:1px solid var(--border);border-radius:10px;padding:0 12px;font-weight:700;background:var(--surface)">
+        <button class="btn btn-primary btn-sm" id="rp-load">Load</button>
+      </div>
+
+      <div style="display:flex;gap:16px;margin-bottom:24px">
+        <div style="flex:1;background:linear-gradient(135deg,#059669,#10B981);border-radius:16px;padding:24px;color:#fff;position:relative;overflow:hidden">
+          <div style="position:absolute;right:-15px;top:-15px;width:70px;height:70px;background:rgba(255,255,255,.1);border-radius:50%"></div>
+          <div style="font-size:12px;opacity:.7;letter-spacing:1px">TOTAL SALES</div>
+          <div style="font-size:32px;font-weight:900;margin-top:6px">₹${data.total_sales.toLocaleString()}</div>
+          <div style="font-size:13px;opacity:.7;margin-top:4px">${data.total_transactions} transactions</div>
+        </div>
+        <div style="flex:1;background:linear-gradient(135deg,#0F172A,#1E293B);border-radius:16px;padding:24px;color:#fff;position:relative;overflow:hidden">
+          <div style="position:absolute;right:-15px;top:-15px;width:70px;height:70px;background:rgba(255,255,255,.06);border-radius:50%"></div>
+          <div style="font-size:12px;opacity:.6;letter-spacing:1px">PERIOD</div>
+          <div style="font-size:24px;font-weight:900;margin-top:6px">${MN[rpMonth]} ${rpYear}</div>
+          <div style="font-size:13px;opacity:.5;margin-top:4px">${data.per_doctor?.length || 0} doctors contributing</div>
+        </div>
+        <div style="flex:1;background:linear-gradient(135deg,#7C3AED,#8B5CF6);border-radius:16px;padding:24px;color:#fff;position:relative;overflow:hidden">
+          <div style="position:absolute;right:-15px;top:-15px;width:70px;height:70px;background:rgba(255,255,255,.1);border-radius:50%"></div>
+          <div style="font-size:12px;opacity:.7;letter-spacing:1px">AVG PER DOCTOR</div>
+          <div style="font-size:32px;font-weight:900;margin-top:6px">₹${data.per_doctor?.length ? Math.round(data.total_sales/data.per_doctor.length).toLocaleString() : '0'}</div>
+        </div>
+      </div>
+
+      <div class="card"><h3>🏥 Per-Doctor Sales</h3>
+        <div style="margin-top:12px">
+          ${(data.per_doctor||[]).length===0?'<p class="text-muted text-center" style="padding:20px">No sales data for this month</p>':
+          (data.per_doctor||[]).map((d,i) => {
+            const pct = (d.total_amount/maxDocSale*100);
+            const cls = d.classification==='activation'?'badge-green':d.classification==='intent'?'badge-orange':'badge-blue';
+            return `<div style="display:flex;align-items:center;gap:14px;padding:14px 0;${i>0?'border-top:1px solid var(--alt)':''}">
+              <div style="width:36px;height:36px;border-radius:50%;background:var(--primary);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px;flex-shrink:0">${i+1}</div>
+              <div style="flex:1;min-width:0">
+                <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
+                  <strong style="font-size:14px">${d.name}</strong>
+                  <span class="badge ${cls}" style="font-size:10px">${d.classification}</span>
+                  <span class="text-muted" style="font-size:11px">${d.area} · ${d.specialization||'General'}</span>
+                </div>
+                <div style="display:flex;align-items:center;gap:10px">
+                  <div style="flex:1;height:8px;background:var(--alt);border-radius:4px;overflow:hidden">
+                    <div style="height:100%;width:${pct}%;background:linear-gradient(90deg,var(--green),#34D399);border-radius:4px;transition:width .3s"></div>
+                  </div>
+                  <span style="font-size:11px;color:var(--muted);white-space:nowrap">${d.sale_count} sales</span>
+                </div>
+              </div>
+              <div style="text-align:right;flex-shrink:0">
+                <div style="font-size:18px;font-weight:900;color:var(--green)">₹${d.total_amount.toLocaleString()}</div>
+                <div style="font-size:11px;color:var(--muted)">${d.products?.slice(0,3).join(', ')}</div>
+              </div>
+            </div>`;
+          }).join('')}
+        </div>
+      </div>
+
+      ${(data.daily_trend||[]).length>0?`<div class="card"><h3>📈 Daily Trend</h3>
+        <table><thead><tr><th>Date</th><th style="text-align:right">Amount</th><th>Chart</th></tr></thead><tbody>
+        ${data.daily_trend.map(d=>`<tr><td>${d.date}</td><td style="text-align:right;font-weight:700;color:var(--green)">₹${d.amount.toLocaleString()}</td>
+          <td><div style="background:var(--alt);border-radius:4px;height:10px;width:100%"><div style="background:linear-gradient(90deg,var(--green),#34D399);border-radius:4px;height:100%;width:${d.amount/Math.max(...data.daily_trend.map(x=>x.amount),1)*100}%"></div></div></td></tr>`).join('')}
+        </tbody></table></div>`:'' }
+
+      <div class="card"><h3>📋 All Sales Transactions</h3>
+        <table><thead><tr><th>Date</th><th>Doctor</th><th>MR</th><th>Product</th><th style="text-align:right">Amount</th><th>Actions</th></tr></thead><tbody>
+        ${salesList.length===0?'<tr><td colspan="6" class="text-center text-muted">No sales</td></tr>':
+        salesList.map(s=>`<tr><td>${s.date}</td><td><strong>${s.doctor_name}</strong></td><td>${s.mr_name||'—'}</td>
+          <td>${s.product||'—'}</td><td style="text-align:right;font-weight:700;color:var(--green)">₹${s.amount.toLocaleString()}</td>
+          <td><button class="btn btn-red btn-sm del-sale" data-id="${s.id}" style="height:28px;padding:0 8px;font-size:11px">Del</button></td></tr>`).join('')}
+        </tbody></table></div>`;
+
+    document.getElementById('rp-load')?.addEventListener('click',()=>{rpMonth=parseInt(document.getElementById('rp-month').value);rpYear=parseInt(document.getElementById('rp-year').value);renderReports();});
+    document.getElementById('rp-add-sale')?.addEventListener('click', ()=>{
+      const modal=document.createElement('div');modal.className='modal-overlay';
+      modal.innerHTML=`<div class="modal"><h2>Record Sale <button class="close-btn" id="close-modal">&times;</button></h2>
+        <div id="sale-msg"></div>
+        <div class="form-group"><label>Doctor</label><select id="sale-doc">${doctors.map(d=>`<option value="${d.id}">${d.name} (${d.area})</option>`).join('')}</select></div>
+        <div class="form-group"><label>MR</label><select id="sale-mr"><option value="">—</option>${employees.map(e=>`<option value="${e.id}">${e.name}</option>`).join('')}</select></div>
+        <div class="form-group"><label>Amount (₹)</label><input id="sale-amt" type="number" placeholder="e.g. 15000"></div>
+        <div class="flex-row"><div class="form-group"><label>Product</label><input id="sale-prod" placeholder="e.g. Medicine XYZ"></div>
+        <div class="form-group"><label>Date</label><input id="sale-date" type="date" value="${new Date().toISOString().split('T')[0]}"></div></div>
+        <div class="form-group"><label>Notes</label><input id="sale-notes" placeholder="Optional notes"></div>
+        <button class="btn btn-primary btn-block mt-2" id="sale-submit">Record Sale</button></div>`;
+      document.body.appendChild(modal);
+      document.getElementById('close-modal').addEventListener('click',()=>modal.remove());
+      modal.addEventListener('click',e=>{if(e.target===modal)modal.remove();});
+      document.getElementById('sale-submit').addEventListener('click',async()=>{
+        try{await apiFetch('/admin/sales',{method:'POST',body:JSON.stringify({doctor_id:document.getElementById('sale-doc').value,mr_id:document.getElementById('sale-mr').value,amount:parseFloat(document.getElementById('sale-amt').value),product:document.getElementById('sale-prod').value,date:document.getElementById('sale-date').value,notes:document.getElementById('sale-notes').value})});modal.remove();renderReports();}catch(e){document.getElementById('sale-msg').innerHTML=`<div class="error-msg">${e.message}</div>`;}
+      });
+    });
+    el.querySelectorAll('.del-sale').forEach(b=>b.addEventListener('click',async()=>{if(confirm('Delete?')){await apiFetch(`/admin/sales/${b.dataset.id}`,{method:'DELETE'});renderReports();}}));
+  }
+  renderReports();
 }
 
 // ── SETTINGS ──
