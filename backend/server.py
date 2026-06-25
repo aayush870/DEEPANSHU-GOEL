@@ -1,5 +1,6 @@
 from fastapi import FastAPI, APIRouter, Depends, HTTPException, status, Body, Query
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from fastapi.staticfiles import StaticFiles
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -949,6 +950,9 @@ async def get_mr_targets(user=Depends(require_mr)):
 # ─── INCLUDE ROUTER & MIDDLEWARE ─────────────────────────────────────────────
 
 app.include_router(api_router)
+
+# Mount admin web panel
+app.mount("/api/admin-web", StaticFiles(directory=str(ROOT_DIR / "admin_web"), html=True), name="admin-web")
 
 app.add_middleware(
     CORSMiddleware,

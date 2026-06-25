@@ -1,20 +1,44 @@
 import React, { useState } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
-  KeyboardAvoidingView, Platform, ActivityIndicator, ScrollView,
+  KeyboardAvoidingView, Platform, ActivityIndicator, ScrollView, Linking,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '@/src/context/AuthContext';
 import { Colors } from '@/src/constants/colors';
 
+const ADMIN_URL = process.env.EXPO_PUBLIC_BACKEND_URL + '/api/admin-web/';
+
 export default function LoginScreen() {
-  const { login } = useAuth();
+  const { login, role, isAuthenticated, logout } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+
+  // If admin logged in on mobile, show a redirect message
+  if (isAuthenticated && role === 'admin') {
+    return (
+      <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+        <View style={styles.adminMsg}>
+          <View style={styles.iconCircle}>
+            <Ionicons name="desktop-outline" size={40} color={Colors.white} />
+          </View>
+          <Text style={styles.adminTitle}>Admin Portal</Text>
+          <Text style={styles.adminSubtitle}>The Admin Panel is available on the web portal. Please use a browser to access the admin features.</Text>
+          <TouchableOpacity testID="open-admin-web-btn" style={styles.webBtn} onPress={() => Linking.openURL(ADMIN_URL)}>
+            <Ionicons name="globe-outline" size={18} color={Colors.white} />
+            <Text style={styles.webBtnText}>Open Admin Portal</Text>
+          </TouchableOpacity>
+          <TouchableOpacity testID="admin-logout-mobile-btn" style={styles.logoutLink} onPress={logout}>
+            <Text style={styles.logoutLinkText}>Sign out & login as MR</Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   const handleLogin = async () => {
     if (!email.trim() || !password.trim()) {
@@ -42,11 +66,11 @@ export default function LoginScreen() {
               <Ionicons name="medical" size={40} color={Colors.white} />
             </View>
             <Text style={styles.title}>MedRep</Text>
-            <Text style={styles.subtitle}>Medical Rep Reporting System</Text>
+            <Text style={styles.subtitle}>Medical Representative App</Text>
           </View>
 
           <View style={styles.form}>
-            <Text style={styles.formTitle}>Sign In</Text>
+            <Text style={styles.formTitle}>MR Sign In</Text>
             <Text style={styles.formSubtitle}>Enter your credentials to continue</Text>
 
             {error ? (
@@ -107,6 +131,11 @@ export default function LoginScreen() {
             </TouchableOpacity>
           </View>
 
+          <TouchableOpacity testID="open-admin-portal-btn" style={styles.adminLink} onPress={() => Linking.openURL(ADMIN_URL)}>
+            <Ionicons name="desktop-outline" size={16} color={Colors.accent} />
+            <Text style={styles.adminLinkText}>Admin? Open Web Portal</Text>
+          </TouchableOpacity>
+
           <View style={styles.footer}>
             <Ionicons name="shield-checkmark-outline" size={16} color={Colors.textMuted} />
             <Text style={styles.footerText}>Secured by MedRep System</Text>
@@ -161,6 +190,23 @@ const styles = StyleSheet.create({
   },
   loginBtnDisabled: { opacity: 0.7 },
   loginBtnText: { color: Colors.white, fontSize: 16, fontWeight: '700', letterSpacing: 0.5 },
-  footer: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginTop: 32, gap: 6 },
+  adminLink: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
+    marginTop: 20, paddingVertical: 12,
+  },
+  adminLinkText: { color: Colors.accent, fontSize: 14, fontWeight: '600' },
+  footer: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginTop: 16, gap: 6 },
   footerText: { color: Colors.textMuted, fontSize: 12 },
+  // Admin redirect
+  adminMsg: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32 },
+  adminTitle: { fontSize: 24, fontWeight: '800', color: Colors.primary, marginTop: 16 },
+  adminSubtitle: { fontSize: 15, color: Colors.textMuted, textAlign: 'center', lineHeight: 22, marginTop: 8, marginHorizontal: 16 },
+  webBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 8,
+    backgroundColor: Colors.accent, paddingHorizontal: 24, paddingVertical: 14,
+    borderRadius: 12, marginTop: 24,
+  },
+  webBtnText: { color: Colors.white, fontWeight: '700', fontSize: 15 },
+  logoutLink: { marginTop: 16, paddingVertical: 8 },
+  logoutLinkText: { color: Colors.textMuted, fontSize: 14, textDecorationLine: 'underline' },
 });

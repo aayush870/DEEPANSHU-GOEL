@@ -16,15 +16,11 @@ function AuthNavigator() {
 
   useEffect(() => {
     if (isLoading) return;
-    const inAuth = segments[0] === '(mr)' || segments[0] === '(admin)';
-    if (!isAuthenticated && inAuth) {
+    const inMR = segments[0] === '(mr)';
+    if (!isAuthenticated && inMR) {
       setTimeout(() => router.replace('/'), 100);
-    } else if (isAuthenticated && !inAuth) {
-      if (role === 'admin') {
-        setTimeout(() => router.replace('/(admin)'), 100);
-      } else {
-        setTimeout(() => router.replace('/(mr)'), 100);
-      }
+    } else if (isAuthenticated && role === 'mr' && !inMR) {
+      setTimeout(() => router.replace('/(mr)'), 100);
     }
   }, [isAuthenticated, role, isLoading, segments]);
 

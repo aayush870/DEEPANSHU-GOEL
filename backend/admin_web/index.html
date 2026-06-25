@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MedRep Admin Portal</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{--primary:#0F172A;--bg:#F8FAFC;--surface:#FFF;--text:#020617;--muted:#64748B;--border:#E2E8F0;--green:#16A34A;--orange:#F97316;--red:#DC2626;--blue:#3B82F6;--alt:#F1F5F9}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:var(--bg);color:var(--text);min-height:100vh}
+a{color:var(--blue);text-decoration:none}
+.login-wrap{display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px}
+.login-card{background:var(--surface);border-radius:16px;padding:40px;width:100%;max-width:420px;box-shadow:0 4px 24px rgba(0,0,0,.08);border:1px solid var(--border)}
+.login-card h1{font-size:28px;font-weight:900;color:var(--primary);margin-bottom:4px}
+.login-card p{color:var(--muted);font-size:14px;margin-bottom:24px}
+.login-card .logo{width:64px;height:64px;background:var(--primary);border-radius:50%;display:flex;align-items:center;justify-content:center;margin:0 auto 16px;font-size:28px;color:#fff}
+.form-group{margin-bottom:16px}
+.form-group label{display:block;font-size:13px;font-weight:600;margin-bottom:6px;color:var(--text)}
+.form-group input,.form-group select,.form-group textarea{width:100%;height:44px;border:1px solid var(--border);border-radius:10px;padding:0 14px;font-size:14px;background:var(--bg);color:var(--text);outline:none;transition:border .2s}
+.form-group textarea{height:80px;padding:10px 14px;resize:vertical}
+.form-group input:focus,.form-group select:focus{border-color:var(--blue)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:44px;padding:0 24px;border:none;border-radius:10px;font-size:14px;font-weight:700;cursor:pointer;transition:all .2s}
+.btn-primary{background:var(--primary);color:#fff}
+.btn-primary:hover{opacity:.9;transform:translateY(-1px)}
+.btn-blue{background:var(--blue);color:#fff}
+.btn-green{background:var(--green);color:#fff}
+.btn-red{background:var(--red);color:#fff}
+.btn-orange{background:var(--orange);color:#fff}
+.btn-outline{background:transparent;border:1px solid var(--border);color:var(--text)}
+.btn-sm{height:36px;padding:0 16px;font-size:13px}
+.btn-block{width:100%}
+.error-msg{background:#FEF2F2;color:var(--red);padding:10px 14px;border-radius:8px;font-size:13px;margin-bottom:16px;border:1px solid #FECACA}
+.success-msg{background:#F0FDF4;color:var(--green);padding:10px 14px;border-radius:8px;font-size:13px;margin-bottom:16px;border:1px solid #BBF7D0}
+
+/* Layout */
+.app{display:flex;min-height:100vh}
+.sidebar{width:240px;background:var(--primary);color:#fff;padding:20px 0;position:fixed;top:0;left:0;bottom:0;overflow-y:auto;z-index:100}
+.sidebar .brand{padding:0 20px 20px;border-bottom:1px solid rgba(255,255,255,.1);margin-bottom:12px}
+.sidebar .brand h2{font-size:20px;font-weight:900}
+.sidebar .brand small{color:rgba(255,255,255,.5);font-size:11px}
+.sidebar nav a{display:flex;align-items:center;gap:10px;padding:10px 20px;color:rgba(255,255,255,.65);font-size:14px;font-weight:500;transition:all .15s}
+.sidebar nav a:hover,.sidebar nav a.active{background:rgba(255,255,255,.1);color:#fff}
+.sidebar nav a svg{width:20px;height:20px;flex-shrink:0}
+.sidebar .logout-btn{position:absolute;bottom:20px;left:20px;right:20px}
+.main{margin-left:240px;flex:1;padding:24px 32px;min-height:100vh}
+.main-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:24px}
+.main-header h1{font-size:24px;font-weight:800}
+
+/* Cards & Stats */
+.stats-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:16px;margin-bottom:24px}
+.stat-card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:20px}
+.stat-card .stat-icon{width:40px;height:40px;border-radius:10px;display:flex;align-items:center;justify-content:center;margin-bottom:10px;font-size:18px}
+.stat-card .stat-val{font-size:28px;font-weight:800}
+.stat-card .stat-label{font-size:12px;color:var(--muted);margin-top:2px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:20px;margin-bottom:16px}
+.card h3{font-size:16px;font-weight:700;margin-bottom:14px}
+
+/* Table */
+table{width:100%;border-collapse:collapse}
+table th{text-align:left;font-size:12px;font-weight:600;color:var(--muted);padding:10px 14px;border-bottom:2px solid var(--border);text-transform:uppercase;letter-spacing:.3px}
+table td{padding:12px 14px;border-bottom:1px solid var(--alt);font-size:14px}
+table tr:hover td{background:var(--alt)}
+.badge{display:inline-block;padding:3px 10px;border-radius:10px;font-size:11px;font-weight:600;text-transform:capitalize}
+.badge-green{background:#DCFCE7;color:var(--green)}
+.badge-orange{background:#FEF3C7;color:var(--orange)}
+.badge-red{background:#FEF2F2;color:var(--red)}
+.badge-blue{background:#EFF6FF;color:var(--blue)}
+.badge-gray{background:var(--alt);color:var(--muted)}
+
+/* Modal */
+.modal-overlay{position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:200;padding:20px}
+.modal{background:var(--surface);border-radius:16px;width:100%;max-width:520px;max-height:85vh;overflow-y:auto;padding:24px}
+.modal h2{font-size:20px;font-weight:800;margin-bottom:16px;display:flex;justify-content:space-between;align-items:center}
+.modal .close-btn{background:none;border:none;font-size:24px;cursor:pointer;color:var(--muted)}
+.chip-row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.chip{padding:6px 14px;border-radius:10px;border:1px solid var(--border);font-size:13px;font-weight:600;cursor:pointer;background:var(--bg);color:var(--muted);transition:all .15s}
+.chip.active{background:var(--primary);color:#fff;border-color:var(--primary)}
+.actions{display:flex;gap:8px}
+.hidden{display:none!important}
+.text-center{text-align:center}
+.text-muted{color:var(--muted)}
+.mt-2{margin-top:8px}.mt-4{margin-top:16px}.mb-4{margin-bottom:16px}
+.flex-row{display:flex;gap:12px}
+.flex-row>*{flex:1}
+@media(max-width:768px){.sidebar{width:60px;padding:12px 0}.sidebar .brand h2,.sidebar .brand small,.sidebar nav a span{display:none}.sidebar nav a{justify-content:center;padding:12px}.main{margin-left:60px;padding:16px}.stats-grid{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+const API = '/api';
+let token = localStorage.getItem('admin_token');
+let currentPage = 'dashboard';
+
+// API helper
+async function apiFetch(path, opts = {}) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (token) headers['Authorization'] = 'Bearer ' + token;
+  const res = await fetch(API + path, { ...opts, headers });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.detail || 'Request failed');
+  return data;
+}
+
+// Router
+function navigate(page) {
+  currentPage = page;
+  render();
+}
+
+// State
+let dashboardData = null;
+let employees = [];
+let doctors = [];
+let chemists = [];
+let gifts = [];
+let attendance = [];
+let targets = [];
+let config = null;
+let beatPlans = [];
+
+// Render
+function render() {
+  const app = document.getElementById('app');
+  if (!token) { app.innerHTML = renderLogin(); bindLogin(); return; }
+  app.innerHTML = renderLayout();
+  bindSidebar();
+  loadPage();
+}
+
+function renderLogin() {
+  return `<div class="login-wrap"><div class="login-card text-center">
+    <div class="logo">⚕</div>
+    <h1>MedRep Admin</h1>
+    <p>Sign in to the administration portal</p>
+    <div id="login-error"></div>
+    <form id="login-form">
+      <div class="form-group"><label>Email</label><input type="email" id="l-email" placeholder="admin@medrep.com" required></div>
+      <div class="form-group"><label>Password</label><input type="password" id="l-pass" placeholder="Enter password" required></div>
+      <button type="submit" class="btn btn-primary btn-block" id="l-btn">Sign In</button>
+    </form>
+  </div></div>`;
+}
+
+function bindLogin() {
+  document.getElementById('login-form')?.addEventListener('submit', async e => {
+    e.preventDefault();
+    const btn = document.getElementById('l-btn');
+    btn.textContent = 'Signing in...'; btn.disabled = true;
+    try {
+      const data = await apiFetch('/auth/login', { method: 'POST', body: JSON.stringify({ email: document.getElementById('l-email').value, password: document.getElementById('l-pass').value }) });
+      if (data.user?.role !== 'admin') throw new Error('Admin access only');
+      token = data.access_token;
+      localStorage.setItem('admin_token', token);
+      currentPage = 'dashboard';
+      render();
+    } catch (err) {
+      document.getElementById('login-error').innerHTML = `<div class="error-msg">${err.message}</div>`;
+      btn.textContent = 'Sign In'; btn.disabled = false;
+    }
+  });
+}
+
+function renderLayout() {
+  const pages = [
+    { id: 'dashboard', icon: '📊', label: 'Dashboard' },
+    { id: 'employees', icon: '👥', label: 'Employees' },
+    { id: 'doctors', icon: '🏥', label: 'Doctors & Chemists' },
+    { id: 'approvals', icon: '✅', label: 'Approvals' },
+    { id: 'attendance', icon: '📅', label: 'Attendance' },
+    { id: 'beatplans', icon: '🗺️', label: 'Beat Plans' },
+    { id: 'settings', icon: '⚙️', label: 'Settings' },
+  ];
+  return `<div class="app">
+    <div class="sidebar">
+      <div class="brand"><h2>MedRep</h2><small>Admin Portal</small></div>
+      <nav>${pages.map(p => `<a href="#" data-page="${p.id}" class="${currentPage === p.id ? 'active' : ''}">${p.icon}<span>${p.label}</span></a>`).join('')}</nav>
+      <button class="btn btn-outline btn-sm logout-btn" id="logout-btn" style="color:rgba(255,255,255,.6);border-color:rgba(255,255,255,.2)">↪ Sign Out</button>
+    </div>
+    <div class="main" id="main-content"><div class="text-center mt-4"><p class="text-muted">Loading...</p></div></div>
+  </div>`;
+}
+
+function bindSidebar() {
+  document.querySelectorAll('.sidebar nav a').forEach(a => {
+    a.addEventListener('click', e => { e.preventDefault(); navigate(a.dataset.page); });
+  });
+  document.getElementById('logout-btn')?.addEventListener('click', () => {
+    token = null; localStorage.removeItem('admin_token'); render();
+  });
+}
+
+async function loadPage() {
+  const main = document.getElementById('main-content');
+  try {
+    switch (currentPage) {
+      case 'dashboard': await loadDashboard(main); break;
+      case 'employees': await loadEmployees(main); break;
+      case 'doctors': await loadDoctors(main); break;
+      case 'approvals': await loadApprovals(main); break;
+      case 'attendance': await loadAttendance(main); break;
+      case 'beatplans': await loadBeatPlans(main); break;
+      case 'settings': await loadSettings(main); break;
+    }
+  } catch (err) { main.innerHTML = `<div class="error-msg">${err.message}</div>`; }
+}
+
+// ── DASHBOARD ──
+async function loadDashboard(el) {
+  dashboardData = await apiFetch('/admin/dashboard');
+  const d = dashboardData;
+  el.innerHTML = `<div class="main-header"><h1>Dashboard</h1><p class="text-muted">${new Date().toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}</p></div>
+    <div class="stats-grid">
+      <div class="stat-card"><div class="stat-icon" style="background:#EFF6FF">👥</div><div class="stat-val">${d.total_employees}</div><div class="stat-label">Total MRs</div></div>
+      <div class="stat-card"><div class="stat-icon" style="background:#DCFCE7">✅</div><div class="stat-val">${d.present_today}</div><div class="stat-label">Present Today</div></div>
+      <div class="stat-card"><div class="stat-icon" style="background:#FEF2F2">❌</div><div class="stat-val">${d.absent_today}</div><div class="stat-label">Absent Today</div></div>
+      <div class="stat-card"><div class="stat-icon" style="background:#FEF3C7">🏥</div><div class="stat-val">${d.total_doctors}</div><div class="stat-label">Total Doctors</div></div>
+      <div class="stat-card"><div class="stat-icon" style="background:#FFF7ED">🎁</div><div class="stat-val">${d.pending_gift_approvals}</div><div class="stat-label">Pending Approvals</div></div>
+      <div class="stat-card"><div class="stat-icon" style="background:#F0FDF4">🚶</div><div class="stat-val">${d.total_visits_today}</div><div class="stat-label">Visits Today</div></div>
+    </div>
+    <div class="card"><h3>Monthly Attendance Trend</h3>
+      <table><thead><tr><th>Month</th><th>Present Days</th><th>Chart</th></tr></thead><tbody>
+      ${(d.monthly_attendance||[]).map(m => {
+        const max = Math.max(...d.monthly_attendance.map(x=>x.present),1);
+        return `<tr><td>${m.month}</td><td><strong>${m.present}</strong></td><td><div style="background:var(--alt);border-radius:4px;height:10px;width:100%"><div style="background:var(--blue);border-radius:4px;height:100%;width:${m.present/max*100}%"></div></div></td></tr>`;
+      }).join('')}</tbody></table>
+    </div>`;
+}
+
+// ── EMPLOYEES ──
+async function loadEmployees(el) {
+  employees = await apiFetch('/admin/employees');
+  el.innerHTML = `<div class="main-header"><h1>Employees</h1><button class="btn btn-primary btn-sm" id="add-emp-btn">+ Add MR</button></div>
+    <div class="card"><table><thead><tr><th>Name</th><th>Email</th><th>Employee ID</th><th>Territory</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+    ${employees.length === 0 ? '<tr><td colspan="6" class="text-center text-muted">No employees yet</td></tr>' :
+    employees.map(e => `<tr><td><strong>${e.name}</strong></td><td>${e.email}</td><td>${e.employee_id}</td><td>${e.territory||'—'}</td>
+      <td><span class="badge ${e.is_active?'badge-green':'badge-red'}">${e.is_active?'Active':'Inactive'}</span></td>
+      <td><button class="btn btn-red btn-sm del-emp" data-id="${e.id}">Delete</button></td></tr>`).join('')}
+    </tbody></table></div>`;
+  document.getElementById('add-emp-btn')?.addEventListener('click', showAddEmployee);
+  document.querySelectorAll('.del-emp').forEach(b => b.addEventListener('click', async () => {
+    if (confirm('Delete this employee?')) { await apiFetch(`/admin/employees/${b.dataset.id}`, {method:'DELETE'}); loadEmployees(el); }
+  }));
+}
+
+function showAddEmployee() {
+  const modal = document.createElement('div');
+  modal.className = 'modal-overlay';
+  modal.innerHTML = `<div class="modal"><h2>Add New MR <button class="close-btn" id="close-modal">&times;</button></h2>
+    <div id="emp-msg"></div>
+    <div class="form-group"><label>Full Name</label><input id="e-name" placeholder="Enter name"></div>
+    <div class="form-group"><label>Email</label><input id="e-email" type="email" placeholder="Enter email"></div>
+    <div class="form-group"><label>Password</label><input id="e-pass" type="password" placeholder="Enter password"></div>
+    <div class="flex-row"><div class="form-group"><label>Employee ID</label><input id="e-eid" placeholder="MR-001"></div>
+    <div class="form-group"><label>Mobile</label><input id="e-mobile" placeholder="Phone number"></div></div>
+    <div class="flex-row"><div class="form-group"><label>Territory</label><input id="e-territory" placeholder="e.g. North Zone"></div>
+    <div class="form-group"><label>Designation</label><input id="e-desg" value="Medical Representative"></div></div>
+    <button class="btn btn-primary btn-block mt-2" id="submit-emp">Create Employee</button></div>`;
+  document.body.appendChild(modal);
+  document.getElementById('close-modal').addEventListener('click', () => modal.remove());
+  modal.addEventListener('click', e => { if (e.target === modal) modal.remove(); });
+  document.getElementById('submit-emp').addEventListener('click', async () => {
+    try {
+      await apiFetch('/admin/employees', { method: 'POST', body: JSON.stringify({
+        name: document.getElementById('e-name').value, email: document.getElementById('e-email').value,
+        password: document.getElementById('e-pass').value, employee_id: document.getElementById('e-eid').value,
+        mobile: document.getElementById('e-mobile').value, territory: document.getElementById('e-territory').value,
+        designation: document.getElementById('e-desg').value
+      })});
+      modal.remove(); loadPage();
+    } catch (err) { document.getElementById('emp-msg').innerHTML = `<div class="error-msg">${err.message}</div>`; }
+  });
+}
+
+// ── DOCTORS ──
+async function loadDoctors(el) {
+  [doctors, chemists] = await Promise.all([apiFetch('/admin/doctors'), apiFetch('/admin/chemists')]);
+  const chemMap = Object.fromEntries(chemists.map(c => [c.id, c.name]));
+  el.innerHTML = `<div class="main-header"><h1>Doctors & Chemists</h1><div class="actions"><button class="btn btn-orange btn-sm" id="add-chem-btn">+ Chemist</button><button class="btn btn-primary btn-sm" id="add-doc-btn">+ Doctor</button></div></div>
+    ${chemists.length > 0 ? `<div style="background:#FEF3C7;padding:10px 16px;border-radius:10px;margin-bottom:16px;font-size:13px;color:var(--orange);font-weight:600">🏪 ${chemists.length} Chemists: ${chemists.map(c=>c.name).join(', ')}</div>` : ''}
+    <div class="card"><table><thead><tr><th>Doctor</th><th>Specialization</th><th>Area</th><th>Classification</th><th>Linked Chemists</th><th>Actions</th></tr></thead><tbody>
+    ${doctors.length === 0 ? '<tr><td colspan="6" class="text-center text-muted">No doctors yet</td></tr>' :
+    doctors.map(d => {
+      const cls = d.classification === 'activation' ? 'badge-green' : d.classification === 'intent' ? 'badge-orange' : 'badge-blue';
+      const linked = (d.linked_chemist_ids||[]).map(id => chemMap[id] || '?').join(', ') || '—';
+      return `<tr><td><strong>${d.name}</strong></td><td>${d.specialization||'General'}</td><td>${d.area||'—'}</td>
+        <td><span class="badge ${cls}">${d.classification}</span></td><td>${linked}</td>
+        <td class="actions"><button class="btn btn-blue btn-sm link-chem" data-id="${d.id}">Link</button><button class="btn btn-red btn-sm del-doc" data-id="${d.id}">Del</button></td></tr>`;
+    }).join('')}</tbody></table></div>`;
+  document.getElementById('add-doc-btn')?.addEventListener('click', showAddDoctor);
+  document.getElementById('add-chem-btn')?.addEventListener('click', showAddChemist);
+  document.querySelectorAll('.del-doc').forEach(b => b.addEventListener('click', async () => {
+    if (confirm('Delete?')) { await apiFetch(`/admin/doctors/${b.dataset.id}`,{method:'DELETE'}); loadDoctors(el); }
+  }));
+  document.querySelectorAll('.link-chem').forEach(b => b.addEventListener('click', () => showLinkChemist(b.dataset.id)));
+}
+
+function showAddDoctor() {
+  const modal = document.createElement('div'); modal.className = 'modal-overlay';
+  modal.innerHTML = `<div class="modal"><h2>Add Doctor <button class="close-btn" id="close-modal">&times;</button></h2>
+    <div id="doc-msg"></div>
+    <div class="form-group"><label>Name</label><input id="d-name" placeholder="Doctor name"></div>
+    <div class="flex-row"><div class="form-group"><label>Specialization</label><input id="d-spec" placeholder="e.g. Cardiologist"></div>
+    <div class="form-group"><label>Area</label><input id="d-area" placeholder="e.g. North Zone"></div></div>
+    <div class="form-group"><label>Address</label><input id="d-addr" placeholder="Full address"></div>
+    <div class="form-group"><label>Phone</label><input id="d-phone" placeholder="Phone number"></div>
+    <div class="form-group"><label>Classification</label><div class="chip-row">
+      <span class="chip active" data-val="nurture">Nurture</span><span class="chip" data-val="intent">Intent</span><span class="chip" data-val="activation">Activation</span></div></div>
+    <button class="btn btn-primary btn-block mt-2" id="submit-doc">Add Doctor</button></div>`;
+  document.body.appendChild(modal);
+  let cls = 'nurture';
+  modal.querySelectorAll('.chip').forEach(c => c.addEventListener('click', () => {
+    modal.querySelectorAll('.chip').forEach(x => x.classList.remove('active'));
+    c.classList.add('active'); cls = c.dataset.val;
+  }));
+  document.getElementById('close-modal').addEventListener('click', () => modal.remove());
+  modal.addEventListener('click', e => { if (e.target === modal) modal.remove(); });
+  document.getElementById('submit-doc').addEventListener('click', async () => {
+    try {
+      await apiFetch('/admin/doctors', { method:'POST', body: JSON.stringify({
+        name:document.getElementById('d-name').value, specialization:document.getElementById('d-spec').value,
+        area:document.getElementById('d-area').value, address:document.getElementById('d-addr').value,
+        phone:document.getElementById('d-phone').value, classification:cls
+      })});
+      modal.remove(); loadPage();
+    } catch(e){document.getElementById('doc-msg').innerHTML=`<div class="error-msg">${e.message}</div>`;}
+  });
+}
+
+function showAddChemist() {
+  const modal = document.createElement('div'); modal.className = 'modal-overlay';
+  modal.innerHTML = `<div class="modal"><h2>Add Chemist <button class="close-btn" id="close-modal">&times;</button></h2>
+    <div id="chem-msg"></div>
+    <div class="form-group"><label>Name</label><input id="c-name" placeholder="Pharmacy name"></div>
+    <div class="flex-row"><div class="form-group"><label>Area</label><input id="c-area" placeholder="e.g. North Zone"></div>
+    <div class="form-group"><label>Phone</label><input id="c-phone" placeholder="Phone number"></div></div>
+    <div class="form-group"><label>Address</label><input id="c-addr" placeholder="Full address"></div>
+    <button class="btn btn-orange btn-block mt-2" id="submit-chem">Add Chemist</button></div>`;
+  document.body.appendChild(modal);
+  document.getElementById('close-modal').addEventListener('click', () => modal.remove());
+  modal.addEventListener('click', e => { if (e.target === modal) modal.remove(); });
+  document.getElementById('submit-chem').addEventListener('click', async () => {
+    try {
+      await apiFetch('/admin/chemists', { method:'POST', body: JSON.stringify({
+        name:document.getElementById('c-name').value, area:document.getElementById('c-area').value,
+        phone:document.getElementById('c-phone').value, address:document.getElementById('c-addr').value
+      })});
+      modal.remove(); loadPage();
+    } catch(e){document.getElementById('chem-msg').innerHTML=`<div class="error-msg">${e.message}</div>`;}
+  });
+}
+
+function showLinkChemist(docId) {
+  const doc = doctors.find(d => d.id === docId);
+  if (!doc) return;
+  const linked = new Set(doc.linked_chemist_ids || []);
+  const modal = document.createElement('div'); modal.className = 'modal-overlay';
+  modal.innerHTML = `<div class="modal"><h2>Link Chemists to ${doc.name} <button class="close-btn" id="close-modal">&times;</button></h2>
+    ${chemists.length === 0 ? '<p class="text-muted">No chemists. Add chemists first.</p>' :
+    chemists.map(c => `<div style="display:flex;align-items:center;padding:12px;border:1px solid ${linked.has(c.id)?'var(--green)':'var(--border)'};border-radius:10px;margin-bottom:8px;cursor:pointer;background:${linked.has(c.id)?'#F0FDF4':'var(--bg)'}" class="chem-toggle" data-id="${c.id}">
+      <div style="flex:1"><strong>${c.name}</strong><br><small class="text-muted">${c.area}</small></div>
+      <span style="font-size:20px">${linked.has(c.id)?'✅':'⬜'}</span></div>`).join('')}</div>`;
+  document.body.appendChild(modal);
+  document.getElementById('close-modal').addEventListener('click', () => modal.remove());
+  modal.addEventListener('click', e => { if (e.target === modal) modal.remove(); });
+  modal.querySelectorAll('.chem-toggle').forEach(t => t.addEventListener('click', async () => {
+    const cid = t.dataset.id;
+    if (linked.has(cid)) linked.delete(cid); else linked.add(cid);
+    try {
+      await apiFetch('/admin/doctor-chemist-link', { method:'POST', body: JSON.stringify({ doctor_id: docId, chemist_ids: Array.from(linked) })});
+      modal.remove(); loadPage();
+    } catch(e){ alert(e.message); }
+  }));
+}
+
+// ── APPROVALS ──
+async function loadApprovals(el) {
+  gifts = await apiFetch('/admin/gift-distributions');
+  el.innerHTML = `<div class="main-header"><h1>Gift Approvals</h1><button class="btn btn-primary btn-sm" id="assign-gift-btn">+ Assign Gift</button></div>
+    <div class="card"><table><thead><tr><th>Gift</th><th>MR</th><th>Doctor</th><th>Qty</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+    ${gifts.length === 0 ? '<tr><td colspan="6" class="text-center text-muted">No gift distributions</td></tr>' :
+    gifts.map(g => {
+      const sc = g.status==='approved'?'badge-green':g.status==='rejected'?'badge-red':'badge-orange';
+      return `<tr><td><strong>${g.gift_name}</strong></td><td>${g.mr_name}</td><td>${g.doctor_name}</td><td>${g.quantity||'—'}</td>
+        <td><span class="badge ${sc}">${g.status}</span></td>
+        <td>${g.status==='pending'?`<button class="btn btn-green btn-sm approve-g" data-id="${g.id}">Approve</button> <button class="btn btn-red btn-sm reject-g" data-id="${g.id}">Reject</button>`:'—'}</td></tr>`;
+    }).join('')}</tbody></table></div>`;
+  document.querySelectorAll('.approve-g').forEach(b => b.addEventListener('click', async () => {
+    await apiFetch(`/admin/gift-distributions/${b.dataset.id}/status?status=approved`,{method:'PUT',body:'{}'}); loadApprovals(el);
+  }));
+  document.querySelectorAll('.reject-g').forEach(b => b.addEventListener('click', async () => {
+    await apiFetch(`/admin/gift-distributions/${b.dataset.id}/status?status=rejected`,{method:'PUT',body:'{}'}); loadApprovals(el);
+  }));
+  document.getElementById('assign-gift-btn')?.addEventListener('click', showAssignGift);
+}
+
+async function showAssignGift() {
+  if (!employees.length) employees = await apiFetch('/admin/employees');
+  if (!doctors.length) doctors = await apiFetch('/admin/doctors');
+  const modal = document.createElement('div'); modal.className = 'modal-overlay';
+  modal.innerHTML = `<div class="modal"><h2>Assign Gift <button class="close-btn" id="close-modal">&times;</button></h2>
+    <div id="ag-msg"></div>
+    <div class="form-group"><label>MR</label><select id="ag-mr">${employees.map(e=>`<option value="${e.id}">${e.name}</option>`).join('')}</select></div>
+    <div class="form-group"><label>Doctor</label><select id="ag-doc">${doctors.map(d=>`<option value="${d.id}">${d.name}</option>`).join('')}</select></div>
+    <div class="form-group"><label>Gift Name</label><input id="ag-name" placeholder="e.g. Sample Kit"></div>
+    <div class="form-group"><label>Quantity</label><input id="ag-qty" placeholder="e.g. 2 boxes"></div>
+    <button class="btn btn-primary btn-block mt-2" id="submit-ag">Assign Gift</button></div>`;
+  document.body.appendChild(modal);
+  document.getElementById('close-modal').addEventListener('click', () => modal.remove());
+  modal.addEventListener('click', e => { if (e.target === modal) modal.remove(); });
+  document.getElementById('submit-ag').addEventListener('click', async () => {
+    try {
+      await apiFetch('/admin/gift-assignments', { method:'POST', body: JSON.stringify({
+        mr_id:document.getElementById('ag-mr').value, doctor_id:document.getElementById('ag-doc').value,
+        gift_name:document.getElementById('ag-name').value, quantity:document.getElementById('ag-qty').value
+      })});
+      modal.remove(); loadPage();
+    } catch(e){document.getElementById('ag-msg').innerHTML=`<div class="error-msg">${e.message}</div>`;}
+  });
+}
+
+// ── ATTENDANCE ──
+async function loadAttendance(el) {
+  const today = new Date().toISOString().split('T')[0];
+  attendance = await apiFetch(`/admin/attendance?date=${today}`);
+  el.innerHTML = `<div class="main-header"><h1>Attendance</h1><p class="text-muted">Today: ${today}</p></div>
+    <div class="stats-grid">
+      <div class="stat-card"><div class="stat-val" style="color:var(--green)">${attendance.filter(a=>a.status==='present').length}</div><div class="stat-label">Present Today</div></div>
+    </div>
+    <div class="card"><table><thead><tr><th>Employee</th><th>Employee ID</th><th>Status</th><th>Marked At</th><th>Location</th></tr></thead><tbody>
+    ${attendance.length===0?'<tr><td colspan="5" class="text-center text-muted">No attendance records for today</td></tr>':
+    attendance.map(a=>`<tr><td><strong>${a.employee_name}</strong></td><td>${a.employee_code}</td>
+      <td><span class="badge badge-green">${a.status}</span></td>
+      <td>${a.marked_at?new Date(a.marked_at).toLocaleTimeString():'—'}</td>
+      <td>${a.latitude&&a.longitude?`${a.latitude.toFixed(4)}, ${a.longitude.toFixed(4)}`:'—'}</td></tr>`).join('')}
+    </tbody></table></div>`;
+}
+
+// ── BEAT PLANS ──
+async function loadBeatPlans(el) {
+  beatPlans = await apiFetch('/admin/beat-plans');
+  if (!employees.length) employees = await apiFetch('/admin/employees');
+  const empMap = Object.fromEntries(employees.map(e => [e.id, e.name]));
+  el.innerHTML = `<div class="main-header"><h1>Beat Plans</h1><button class="btn btn-blue btn-sm" id="gen-bp-btn">⚡ Generate 10-Day Cycle</button></div>
+    <div class="card"><table><thead><tr><th>Date</th><th>MR</th><th>Area</th><th>Cycle Day</th><th>Doctors</th><th>Status</th></tr></thead><tbody>
+    ${beatPlans.length===0?'<tr><td colspan="6" class="text-center text-muted">No beat plans</td></tr>':
+    beatPlans.sort((a,b)=>a.date.localeCompare(b.date)).map(p=>`<tr><td>${p.date}</td><td>${empMap[p.mr_id]||'—'}</td><td><strong>${p.area}</strong></td>
+      <td><span class="badge badge-blue">Day ${p.cycle_day}</span></td><td>${(p.doctor_ids||[]).length} doctors</td>
+      <td><span class="badge badge-gray">${p.status}</span></td></tr>`).join('')}
+    </tbody></table></div>`;
+  document.getElementById('gen-bp-btn')?.addEventListener('click', showGenerateBeatPlan);
+}
+
+async function showGenerateBeatPlan() {
+  if (!employees.length) employees = await apiFetch('/admin/employees');
+  const modal = document.createElement('div'); modal.className = 'modal-overlay';
+  modal.innerHTML = `<div class="modal"><h2>Generate Beat Plan <button class="close-btn" id="close-modal">&times;</button></h2>
+    <div id="bp-msg"></div>
+    <p class="text-muted mb-4">Auto-generate a 10-day cycle. Doctors are distributed across days by area.</p>
+    <div class="form-group"><label>Select MR</label><select id="bp-mr">${employees.map(e=>`<option value="${e.id}">${e.name} (${e.territory||'No territory'})</option>`).join('')}</select></div>
+    <div class="form-group"><label>Start Date</label><input id="bp-date" type="date" value="${new Date().toISOString().split('T')[0]}"></div>
+    <button class="btn btn-blue btn-block mt-2" id="submit-bp">Generate 10-Day Cycle</button></div>`;
+  document.body.appendChild(modal);
+  document.getElementById('close-modal').addEventListener('click', () => modal.remove());
+  modal.addEventListener('click', e => { if (e.target === modal) modal.remove(); });
+  document.getElementById('submit-bp').addEventListener('click', async () => {
+    try {
+      const data = await apiFetch('/admin/beat-plans/generate', { method:'POST', body: JSON.stringify({
+        mr_id:document.getElementById('bp-mr').value, start_date:document.getElementById('bp-date').value
+      })});
+      document.getElementById('bp-msg').innerHTML = `<div class="success-msg">${data.message}</div>`;
+      setTimeout(() => { modal.remove(); loadPage(); }, 1500);
+    } catch(e){document.getElementById('bp-msg').innerHTML=`<div class="error-msg">${e.message}</div>`;}
+  });
+}
+
+// ── SETTINGS ──
+async function loadSettings(el) {
+  config = await apiFetch('/admin/config');
+  if (!employees.length) employees = await apiFetch('/admin/employees');
+  el.innerHTML = `<div class="main-header"><h1>Settings</h1></div>
+    <div class="card"><h3>🏍️ Fuel Rate Configuration</h3>
+      <p class="text-muted mb-4">Bike: ${config.bike_name||'Bajaj Freedom 125 CNG'}</p>
+      <div class="flex-row" style="align-items:end"><div class="form-group" style="flex:2"><label>Rate per km (₹)</label><input id="s-rate" type="number" step="0.1" value="${config.fuel_rate_per_km||1}"></div>
+      <button class="btn btn-primary btn-sm" id="save-rate" style="height:44px;margin-bottom:16px">Save</button></div>
+      <div id="rate-msg"></div>
+    </div>
+    <div class="card"><h3>🎯 Set Monthly Target</h3>
+      <div class="form-group"><label>Select MR</label><select id="t-mr">${employees.map(e=>`<option value="${e.id}">${e.name}</option>`).join('')}</select></div>
+      <div class="flex-row"><div class="form-group"><label>Month</label><input id="t-month" type="number" min="1" max="12" value="${new Date().getMonth()+1}"></div>
+      <div class="form-group"><label>Year</label><input id="t-year" type="number" value="${new Date().getFullYear()}"></div>
+      <div class="form-group"><label>Target (₹)</label><input id="t-val" type="number" placeholder="50000"></div></div>
+      <button class="btn btn-primary btn-sm mt-2" id="save-target">Save Target</button>
+      <div id="target-msg" class="mt-2"></div>
+    </div>`;
+  document.getElementById('save-rate')?.addEventListener('click', async () => {
+    try {
+      await apiFetch('/admin/config', { method:'PUT', body: JSON.stringify({ fuel_rate_per_km: parseFloat(document.getElementById('s-rate').value) })});
+      document.getElementById('rate-msg').innerHTML = '<div class="success-msg">Fuel rate updated!</div>';
+    } catch(e) { document.getElementById('rate-msg').innerHTML = `<div class="error-msg">${e.message}</div>`; }
+  });
+  document.getElementById('save-target')?.addEventListener('click', async () => {
+    try {
+      await apiFetch('/admin/targets', { method:'POST', body: JSON.stringify({
+        mr_id:document.getElementById('t-mr').value, month:parseInt(document.getElementById('t-month').value),
+        year:parseInt(document.getElementById('t-year').value), target_value:parseFloat(document.getElementById('t-val').value)
+      })});
+      document.getElementById('target-msg').innerHTML = '<div class="success-msg">Target saved!</div>';
+    } catch(e) { document.getElementById('target-msg').innerHTML = `<div class="error-msg">${e.message}</div>`; }
+  });
+}
+
+// Init
+render();
+</script>
+</body>
+</html>
