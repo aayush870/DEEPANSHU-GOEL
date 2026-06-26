@@ -864,32 +864,115 @@ async function loadBeatPlans(el) {
     const area = c.dataset.filterArea;
     const route = routesSummary.find(r => r.area === area);
     if (!route) return;
-    // Filter plans table
     document.getElementById('bp-filter-area').value = area;
     loadFilteredPlans();
-    // Show detail modal
-    const modal = document.createElement('div'); modal.className = 'modal-overlay';
-    modal.innerHTML = `<div class="modal" style="max-width:640px">
-      <h2 style="margin-bottom:4px">${route.area} <button class="close-btn" id="close-modal">&times;</button></h2>
-      <p class="text-muted mb-4">${route.doctor_count} doctors · ${route.chemist_count} chemists · ${route.plan_count} scheduled plans</p>
-      <div style="background:var(--alt);border-radius:12px;padding:16px;margin-bottom:16px">
-        <div style="font-size:13px;font-weight:700;color:var(--text);margin-bottom:10px">Doctors in this Route</div>
-        ${route.doctors.map(d => {
-          const cls = d.classification==='activation'?'badge-green':d.classification==='intent'?'badge-orange':'badge-blue';
-          return `<div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--border)">
-            <div style="width:32px;height:32px;border-radius:50%;background:var(--primary);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:12px">${d.name?.[0]||'?'}</div>
-            <div style="flex:1"><strong>${d.name}</strong><br><small class="text-muted">${d.specialization||'General'} · ${d.phone||'No phone'}</small></div>
-            <span class="badge ${cls}">${d.classification}</span>
-          </div>`;
-        }).join('')}
-      </div>
-      <div style="font-size:13px;color:var(--muted)"><strong>Assigned MRs:</strong> ${route.mr_names.join(', ')||'None'}</div>
-      <div style="font-size:13px;color:var(--muted);margin-top:4px"><strong>Next visit:</strong> ${route.next_date}</div>
-    </div>`;
-    document.body.appendChild(modal);
-    document.getElementById('close-modal').addEventListener('click', () => modal.remove());
-    modal.addEventListener('click', e => { if (e.target === modal) modal.remove(); });
+    showRouteDetailModal(route, el);
   }));
+}
+
+async function showRouteDetailModal(route, parentEl) {
+  if (!doctors.length) doctors = await apiFetch('/admin/doctors');
+  const routeDoctorIds = new Set(route.doctors.map(d => d.id));
+  let routeName = route.area;
+
+  const modal = document.createElement('div'); modal.className = 'modal-overlay';
+  function renderModal() {
+    modal.innerHTML = `<div class="modal" style="max-width:700px">
+      <h2 style="margin-bottom:0">Route Details <button class="close-btn" id="rd-close">&times;</button></h2>
+      <p class="text-muted" style="margin-bottom:16px">${routeDoctorIds.size} doctors · ${route.chemist_count} chemists · ${route.plan_count} plans</p>
+      <div id="rd-msg"></div>
+
+      <div class="form-group">
+        <label style="font-size:12px;letter-spacing:.5px;text-transform:uppercase;color:var(--muted)">Route Name</label>
+        <div style="display:flex;gap:8px">
+          <input id="rd-name" value="${routeName}" style="flex:1;height:44px;border:1px solid var(--border);border-radius:10px;padding:0 14px;font-size:15px;font-weight:700;background:var(--bg);color:var(--text)">
+          <button class="btn btn-primary btn-sm" id="rd-rename" style="height:44px">Rename</button>
+        </div>
+      </div>
+
+      <div style="background:var(--alt);border-radius:14px;padding:16px;margin-bottom:16px">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+          <span style="font-size:14px;font-weight:700;color:var(--text)">Doctors in Route</span>
+          <span class="badge badge-blue">${routeDoctorIds.size} selected</span>
+        </div>
+        <div style="max-height:280px;overflow-y:auto">
+          ${doctors.map(d => {
+            const inRoute = routeDoctorIds.has(d.id);
+            const cls = d.classification==='activation'?'#DCFCE7':d.classification==='intent'?'#FEF3C7':'#EFF6FF';
+            const clsT = d.classification==='activation'?'var(--green)':d.classification==='intent'?'var(--orange)':'var(--blue)';
+            const clsB = d.classification==='activation'?'badge-green':d.classification==='intent'?'badge-orange':'badge-blue';
+            return `<div class="rd-doc-row" data-id="${d.id}" style="display:flex;align-items:center;gap:10px;padding:10px 12px;margin-bottom:6px;border-radius:10px;cursor:pointer;border:2px solid ${inRoute?clsT:'transparent'};background:${inRoute?cls:'var(--surface)'};transition:all .15s">
+              <div style="width:34px;height:34px;border-radius:50%;background:${inRoute?clsT:'var(--border)'};color:${inRoute?'#fff':'var(--muted)'};display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;transition:all .15s">${inRoute?'✓':d.name?.[0]||'?'}</div>
+              <div style="flex:1">
+                <strong style="font-size:13px">${d.name}</strong>
+                <div style="font-size:11px;color:var(--muted)">${d.specialization||'General'} · ${d.area||'—'}</div>
+              </div>
+              <span class="badge ${clsB}" style="font-size:10px">${d.classification}</span>
+            </div>`;
+          }).join('')}
+        </div>
+      </div>
+
+      <div style="display:flex;gap:12px;margin-bottom:12px">
+        <div style="flex:1;background:#F0FDF4;border-radius:10px;padding:12px;text-align:center">
+          <div style="font-size:11px;color:var(--muted)">MRs Assigned</div>
+          <div style="font-size:14px;font-weight:700;color:var(--text);margin-top:2px">${route.mr_names.join(', ')||'None'}</div>
+        </div>
+        <div style="flex:1;background:#EFF6FF;border-radius:10px;padding:12px;text-align:center">
+          <div style="font-size:11px;color:var(--muted)">Next Visit</div>
+          <div style="font-size:14px;font-weight:700;color:var(--text);margin-top:2px">${route.next_date}</div>
+        </div>
+      </div>
+
+      <button class="btn btn-primary btn-block" id="rd-save" style="height:48px;font-size:15px">💾 Save Route Changes</button>
+    </div>`;
+
+    modal.querySelector('#rd-close')?.addEventListener('click', () => modal.remove());
+
+    // Toggle doctor in/out of route
+    modal.querySelectorAll('.rd-doc-row').forEach(row => {
+      row.addEventListener('click', () => {
+        const did = row.dataset.id;
+        if (routeDoctorIds.has(did)) { routeDoctorIds.delete(did); } else { routeDoctorIds.add(did); }
+        renderModal();
+      });
+    });
+
+    // Rename route
+    modal.querySelector('#rd-rename')?.addEventListener('click', async () => {
+      const newName = modal.querySelector('#rd-name')?.value?.trim();
+      if (!newName) return;
+      routeName = newName;
+      // Update all beat plans with old area name to new name
+      try {
+        const plans = await apiFetch(`/admin/beat-plans?area=${encodeURIComponent(route.area)}`);
+        for (const p of plans) {
+          await apiFetch(`/admin/beat-plans/${p.id}`, { method: 'PUT', body: JSON.stringify({ area: newName }) });
+        }
+        modal.querySelector('#rd-msg').innerHTML = '<div class="success-msg">Route renamed! Changes saved.</div>';
+        route.area = newName;
+      } catch(e) { modal.querySelector('#rd-msg').innerHTML = `<div class="error-msg">${e.message}</div>`; }
+    });
+
+    // Save doctor changes to all plans in this route
+    modal.querySelector('#rd-save')?.addEventListener('click', async () => {
+      const newDocs = Array.from(routeDoctorIds);
+      try {
+        const plans = await apiFetch(`/admin/beat-plans?area=${encodeURIComponent(routeName)}`);
+        let updated = 0;
+        for (const p of plans) {
+          await apiFetch(`/admin/beat-plans/${p.id}`, { method: 'PUT', body: JSON.stringify({ doctor_ids: newDocs, area: routeName }) });
+          updated++;
+        }
+        modal.querySelector('#rd-msg').innerHTML = `<div class="success-msg">Updated ${updated} plans with ${newDocs.length} doctors!</div>`;
+        setTimeout(() => { modal.remove(); loadBeatPlans(parentEl); }, 1200);
+      } catch(e) { modal.querySelector('#rd-msg').innerHTML = `<div class="error-msg">${e.message}</div>`; }
+    });
+  }
+
+  renderModal();
+  document.body.appendChild(modal);
+  setTimeout(() => { modal.addEventListener('click', e => { if (e.target === modal) modal.remove(); }); }, 300);
 }
 
 async function loadFilteredPlans() {
