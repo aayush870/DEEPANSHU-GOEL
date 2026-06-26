@@ -872,6 +872,17 @@ async function loadBeatPlans(el) {
 
 async function showRouteDetailModal(route, parentEl) {
   if (!doctors.length) doctors = await apiFetch('/admin/doctors');
+  let allRoutes = [];
+  try { allRoutes = await apiFetch('/admin/beat-plans/routes-summary'); } catch(e) {}
+
+  // Collect doctor IDs already taken by OTHER routes
+  const takenByOther = {};
+  allRoutes.forEach(r => {
+    if (r.area !== route.area) {
+      (r.doctors || []).forEach(d => { takenByOther[d.id] = r.area; });
+    }
+  });
+
   const routeDoctorIds = new Set(route.doctors.map(d => d.id));
   let routeName = route.area;
 
@@ -898,9 +909,21 @@ async function showRouteDetailModal(route, parentEl) {
         <div style="max-height:280px;overflow-y:auto">
           ${doctors.map(d => {
             const inRoute = routeDoctorIds.has(d.id);
+            const takenRoute = takenByOther[d.id];
+            const isTaken = !!takenRoute && !inRoute;
             const cls = d.classification==='activation'?'#DCFCE7':d.classification==='intent'?'#FEF3C7':'#EFF6FF';
             const clsT = d.classification==='activation'?'var(--green)':d.classification==='intent'?'var(--orange)':'var(--blue)';
             const clsB = d.classification==='activation'?'badge-green':d.classification==='intent'?'badge-orange':'badge-blue';
+            if (isTaken) {
+              return `<div style="display:flex;align-items:center;gap:10px;padding:10px 12px;margin-bottom:6px;border-radius:10px;border:2px solid transparent;background:var(--surface);opacity:.45;cursor:not-allowed">
+                <div style="width:34px;height:34px;border-radius:50%;background:var(--border);color:var(--muted);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px">🔒</div>
+                <div style="flex:1">
+                  <strong style="font-size:13px">${d.name}</strong>
+                  <div style="font-size:11px;color:var(--red)">Already in: ${takenRoute}</div>
+                </div>
+                <span class="badge badge-gray" style="font-size:10px">Taken</span>
+              </div>`;
+            }
             return `<div class="rd-doc-row" data-id="${d.id}" style="display:flex;align-items:center;gap:10px;padding:10px 12px;margin-bottom:6px;border-radius:10px;cursor:pointer;border:2px solid ${inRoute?clsT:'transparent'};background:${inRoute?cls:'var(--surface)'};transition:all .15s">
               <div style="width:34px;height:34px;border-radius:50%;background:${inRoute?clsT:'var(--border)'};color:${inRoute?'#fff':'var(--muted)'};display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;transition:all .15s">${inRoute?'✓':d.name?.[0]||'?'}</div>
               <div style="flex:1">
